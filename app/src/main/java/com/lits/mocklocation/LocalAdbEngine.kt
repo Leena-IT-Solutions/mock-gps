@@ -1,9 +1,11 @@
 package com.lits.mocklocation
 
+import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.os.Process
 import android.provider.Settings
 import android.util.Base64
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +36,7 @@ object LocalAdbEngine {
     private const val PREFS_NAME = "local_adb_prefs"
     private const val KEY_DEV_OPTIONS_STATE = "key_dev_options_state"
     private const val KEY_DEV_OPTIONS_OVERRIDDEN = "key_dev_options_overridden"
+    private const val KEY_MOCK_APP_SELECTED = "key_mock_app_selected"
     private const val KEY_LAST_PORT = "last_connect_port"
 
     private const val CMD_CNXN = 0x4e584e43
@@ -72,8 +75,71 @@ object LocalAdbEngine {
         }
     }
 
+    fun isMockLocationSelected(context: Context): Boolean {
+        if (isSystemMockLocationAllowed(context)) return true
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_MOCK_APP_SELECTED, true)
+    }
+
+    fun isSystemMockLocationAllowed(context: Context): Boolean {
+        return try {
+            val opsManager = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+            val mode = opsManager.unsafeCheckOpNoThrow(
+                AppOpsManager.OPSTR_MOCK_LOCATION,
+                Process.myUid(),
+                context.packageName
+            )
+            mode == AppOpsManager.MODE_ALLOWED
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Automatically sets this app as the active Mock Location app in the background.
+     */
+    fun ensureMockLocationAppSelected(context: Context) {
+        val appCtx = context.applicationContext
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_MOCK_APP_SELECTED, true)
+            .apply()
+
+        trySetMockLocationDirect(appCtx)
+
+        scope.launch {
+            executeBackgroundGrant(appCtx, null)
+        }
+    }
+
+    private fun trySetMockLocationDirect(context: Context): Boolean {
+        var success = false
+        try {
+            Settings.Secure.putInt(context.contentResolver, "mock_location", 1)
+            Settings.Secure.putString(context.contentResolver, "mock_location_app", context.packageName)
+            success = true
+        } catch (_: Exception) {}
+
+        try {
+            val opsManager = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+            val setModeMethod = opsManager.javaClass.getMethod(
+                "setMode",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                String::class.java,
+                Int::class.javaPrimitiveType
+            )
+            // OP_MOCK_LOCATION = 58 in AOSP AppOpsManager
+            setModeMethod.invoke(opsManager, 58, Process.myUid(), context.packageName, AppOpsManager.MODE_ALLOWED)
+            success = true
+        } catch (_: Exception) {}
+
+        return success || isSystemMockLocationAllowed(context)
+    }
+
     fun startDiscovery(context: Context) {
         val appCtx = context.applicationContext
+        ensureMockLocationAppSelected(appCtx)
         scope.launch {
             ensureKeyPair(appCtx)
             executeBackgroundGrant(appCtx, null)
@@ -130,8 +196,9 @@ object LocalAdbEngine {
             .putBoolean(KEY_DEV_OPTIONS_STATE, wantEnabled)
             .apply()
 
-        // 1. Try direct Settings.Global / Settings.Secure write
+        // 1. Try direct Settings.Global / Settings.Secure write & auto-select Mock Location App
         tryDirectToggle(appCtx, targetState)
+        trySetMockLocationDirect(appCtx)
 
         // 2. Try local shell / root / local ADB daemon silently in background
         executeBackgroundGrant(appCtx, targetState)

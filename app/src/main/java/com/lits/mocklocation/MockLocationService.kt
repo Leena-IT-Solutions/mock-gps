@@ -275,6 +275,7 @@ class MockLocationService : Service() {
         isRouteRunning = (mockMode == MODE_ROUTE)
         isRandomRunning = (mockMode == MODE_RANDOM)
         acquireWakeLock()
+        LocalAdbEngine.ensureMockLocationAppSelected(this)
 
         setupTestProvider(LocationManager.GPS_PROVIDER)
         setupTestProvider(LocationManager.NETWORK_PROVIDER)

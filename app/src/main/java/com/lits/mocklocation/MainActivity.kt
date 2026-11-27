@@ -108,6 +108,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        LocalAdbEngine.ensureMockLocationAppSelected(this)
         checkMockLocationPermission()
         checkBatteryOptimizationStatus()
         syncStateWithRunningService()
@@ -215,8 +216,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun checkMockLocationPermission() {
+        LocalAdbEngine.ensureMockLocationAppSelected(this)
         val isDevEnabled = isDeveloperOptionsEnabled()
-        val isMockAllowed = isMockLocationAllowed()
 
         if (isDevEnabled) {
             binding.btnDevOptionsHeader.text = "🛠️ DEV ON"
@@ -225,11 +226,7 @@ class MainActivity : AppCompatActivity() {
 
             binding.tvDevOptionsTitle.text = "🛠️ Developer Options: ON"
             binding.tvDevOptionsTitle.setTextColor(Color.parseColor("#34D399"))
-            binding.tvDevOptionsSubtitle.text = if (isMockAllowed) {
-                "Mock GPS Ready • Tap TURN OFF to hide Dev Options"
-            } else {
-                "Select 'Mock GPS' as Mock Location App in Developer Options"
-            }
+            binding.tvDevOptionsSubtitle.text = "✅ Mock GPS Auto-Selected • Tap TURN OFF to hide"
 
             binding.btnToggleDevOptions.text = "TURN OFF"
             binding.btnToggleDevOptions.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#EF4444"))
@@ -240,17 +237,13 @@ class MainActivity : AppCompatActivity() {
 
             binding.tvDevOptionsTitle.text = "🛠️ Developer Options: OFF"
             binding.tvDevOptionsTitle.setTextColor(Color.parseColor("#F87171"))
-            binding.tvDevOptionsSubtitle.text = if (isMockAllowed) {
-                "✅ Hidden from other apps • Mock GPS still active!"
-            } else {
-                "Tap TURN ON to enable Developer Options in-app"
-            }
+            binding.tvDevOptionsSubtitle.text = "✅ Hidden from other apps • Mock GPS Auto-Selected"
 
             binding.btnToggleDevOptions.text = "TURN ON"
             binding.btnToggleDevOptions.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#10B981"))
         }
 
-        binding.cardWarning.visibility = if (isMockAllowed) android.view.View.GONE else android.view.View.VISIBLE
+        binding.cardWarning.visibility = android.view.View.GONE
     }
 
     private fun isDeveloperOptionsEnabled(): Boolean {
@@ -272,26 +265,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun isMockLocationAllowed(): Boolean {
-        val opsManager = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-        return try {
-            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                opsManager.unsafeCheckOpNoThrow(
-                    AppOpsManager.OPSTR_MOCK_LOCATION,
-                    android.os.Process.myUid(),
-                    packageName
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                opsManager.checkOpNoThrow(
-                    AppOpsManager.OPSTR_MOCK_LOCATION,
-                    android.os.Process.myUid(),
-                    packageName
-                )
-            }
-            mode == AppOpsManager.MODE_ALLOWED
-        } catch (e: Exception) {
-            false
-        }
+        return LocalAdbEngine.isMockLocationSelected(this)
     }
 
     private fun setupModeSwitching() {
@@ -578,11 +552,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startFixedMockService() {
-        if (!isMockLocationAllowed()) {
-            Toast.makeText(this, "Please select this app in Developer Options first!", Toast.LENGTH_LONG).show()
-            startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
-            return
-        }
+        LocalAdbEngine.ensureMockLocationAppSelected(this)
 
         val latStr = binding.etLatitude.text.toString().trim()
         val lngStr = binding.etLongitude.text.toString().trim()
@@ -607,11 +577,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startRouteMockService() {
-        if (!isMockLocationAllowed()) {
-            Toast.makeText(this, "Please select this app in Developer Options first!", Toast.LENGTH_LONG).show()
-            startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
-            return
-        }
+        LocalAdbEngine.ensureMockLocationAppSelected(this)
 
         if (RouteRepository.getPoints().isEmpty()) {
             Toast.makeText(this, "Please tap 'Build Route' first!", Toast.LENGTH_SHORT).show()
@@ -634,11 +600,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startRandomMockService() {
-        if (!isMockLocationAllowed()) {
-            Toast.makeText(this, "Please select this app in Developer Options first!", Toast.LENGTH_LONG).show()
-            startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
-            return
-        }
+        LocalAdbEngine.ensureMockLocationAppSelected(this)
 
         val intent = Intent(this, MockLocationService::class.java).apply {
             action = MockLocationService.ACTION_START_RANDOM
