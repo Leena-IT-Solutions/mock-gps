@@ -323,7 +323,7 @@ class MainActivity : AppCompatActivity() {
             }
         } catch (_: Exception) {}
 
-        // 4. Built-in LocalAdbEngine (Shizuku's internal ADB client built directly into this app!)
+        // 4. Built-in LocalAdbEngine + DevOptionsAutoService (Zero manual code/port entry!)
         binding.btnToggleDevOptions.isEnabled = false
         binding.btnToggleDevOptions.text = "WAIT..."
         CoroutineScope(Dispatchers.Main).launch {
@@ -332,11 +332,23 @@ class MainActivity : AppCompatActivity() {
             checkMockLocationPermission()
 
             if (handledByBuiltInAdb || isDeveloperOptionsEnabled() == (targetState == 1)) {
-                Toast.makeText(this@MainActivity, "✅ Developer Options turned $stateLabel in-app!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "✅ Developer Options turned $stateLabel!", Toast.LENGTH_SHORT).show()
+            } else if (DevOptionsAutoService.isServiceEnabled(this@MainActivity)) {
+                // App automatically toggles the Developer Options switch and returns straight to Mock GPS
+                DevOptionsAutoService.requestAutoToggle(this@MainActivity, targetState)
             } else {
-                // Start built-in notification pairing service & show built-in pairing dialog
-                LocalAdbEngine.startDiscovery(this@MainActivity, showPairingNotification = true)
-                showBuiltInWirelessPairingDialog(targetState)
+                // Enable DevOptionsAutoService once; as soon as flipped ON, it auto-toggles and returns to Mock GPS!
+                DevOptionsAutoService.pendingTargetState = targetState
+                DevOptionsAutoService.pendingStartTimestamp = System.currentTimeMillis() + 60000L
+                DevOptionsAutoService.returnToAppOnConnect = true
+                Toast.makeText(
+                    this@MainActivity,
+                    "Turn ON 'Mock GPS Auto-Toggle' once — it will automatically toggle Developer Options and return!",
+                    Toast.LENGTH_LONG
+                ).show()
+                try {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                } catch (_: Exception) {}
             }
         }
     }
@@ -404,81 +416,6 @@ class MainActivity : AppCompatActivity() {
             e.printStackTrace()
             false
         }
-    }
-
-    private fun showBuiltInWirelessPairingDialog(targetState: Int) {
-        val container = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            val pad = (20 * resources.displayMetrics.density).toInt()
-            setPadding(pad, pad / 2, pad, 0)
-        }
-
-        val portInfo = if (LocalAdbEngine.discoveredPairingPort > 0) {
-            "✅ Auto-detected Pairing Port: ${LocalAdbEngine.discoveredPairingPort}"
-        } else {
-            "🔔 Notification active! Enter the 6-digit Wireless Debugging pairing code directly in the notification banner (just like Shizuku) or below:"
-        }
-
-        val tvHint = android.widget.TextView(this).apply {
-            text = "$portInfo\n\nOnce paired, Mock GPS runs all required ADB grant commands automatically inside the app."
-            setTextColor(Color.parseColor("#CBD5E1"))
-            textSize = 12f
-        }
-        container.addView(tvHint)
-
-        val etCode = android.widget.EditText(this).apply {
-            hint = "6-Digit Pairing Code (e.g. 123456)"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor("#64748B"))
-        }
-        container.addView(etCode)
-
-        val etPort = android.widget.EditText(this).apply {
-            hint = "Pairing Port (Auto-detected if left blank)"
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            if (LocalAdbEngine.discoveredPairingPort > 0) {
-                setText(LocalAdbEngine.discoveredPairingPort.toString())
-            }
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor("#64748B"))
-        }
-        container.addView(etPort)
-
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(
-            this,
-            com.google.android.material.R.style.ThemeOverlay_Material3_MaterialAlertDialog
-        )
-            .setTitle("🔑 Built-In ADB Self-Granter")
-            .setView(container)
-            .setPositiveButton("Pair & Auto-Grant") { _, _ ->
-                val code = etCode.text.toString().trim()
-                val port = etPort.text.toString().trim().toIntOrNull()
-                if (code.isEmpty()) {
-                    Toast.makeText(this, "Enter the 6-digit pairing code here or in the notification", Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
-                }
-                Toast.makeText(this, "⏳ Pairing and executing commands in-app...", Toast.LENGTH_SHORT).show()
-                CoroutineScope(Dispatchers.Main).launch {
-                    val (_, msg) = LocalAdbEngine.pairAndExecute(this@MainActivity, code, port, targetState)
-                    checkMockLocationPermission()
-                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
-                }
-            }
-            .setNeutralButton("Retry Auto-Connect") { _, _ ->
-                CoroutineScope(Dispatchers.Main).launch {
-                    val ok = LocalAdbEngine.executeSelfGrantAndToggle(this@MainActivity, targetState)
-                    checkMockLocationPermission()
-                    if (ok) {
-                        val stateLabel = if (targetState == 1) "ON" else "OFF"
-                        Toast.makeText(this@MainActivity, "✅ Developer Options turned $stateLabel!", Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(this@MainActivity, "Local ADB not authorized yet. Pair using the notification banner or 6-digit code.", Toast.LENGTH_LONG).show()
-                    }
-                }
-            }
-            .setNegativeButton("Close", null)
-            .show()
     }
 
     private fun isMockLocationAllowed(): Boolean {
