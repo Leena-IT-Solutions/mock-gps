@@ -22,6 +22,10 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationServices
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlin.random.Random
 
 class MockLocationService : Service() {
@@ -29,9 +33,11 @@ class MockLocationService : Service() {
     private lateinit var locationManager: LocationManager
     private lateinit var fusedLocationClient: FusedLocationProviderClient
     private val handler = Handler(Looper.getMainLooper())
+    private val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var isMocking = false
     private var fusedMockModeEnabled = false
     private var subTick = 0
+    private var lastTelemetrySentMs = 0L
 
     private var mockMode = MODE_FIXED
 
@@ -294,7 +300,45 @@ class MockLocationService : Service() {
         handler.removeCallbacks(updateRunnable)
         handler.post(updateRunnable)
 
+        reportTelemetry("start")
         broadcastStatus(true)
+    }
+
+    private fun reportTelemetry(action: String) {
+        val now = System.currentTimeMillis()
+        if (action == "heartbeat" && now - lastTelemetrySentMs < 60_000L) return
+        lastTelemetrySentMs = now
+
+        val modeStr = when (mockMode) {
+            MODE_ROUTE -> "route"
+            MODE_RANDOM -> "random"
+            else -> "fixed"
+        }
+        val origin = if (mockMode == MODE_ROUTE) RouteRepository.summary?.originName else null
+        val dest = if (mockMode == MODE_ROUTE) RouteRepository.summary?.destinationName else null
+        val city = if (mockMode == MODE_RANDOM) "$currentCityName, $currentCityCountry" else null
+        val lat = targetLatitude
+        val lng = targetLongitude
+
+        telemetryScope.launch {
+            val subState = SubscriptionManager.sendTelemetry(
+                applicationContext,
+                action,
+                modeStr,
+                lat,
+                lng,
+                origin,
+                dest,
+                city
+            )
+            if (subState != null && !subState.isActive && action != "stop") {
+                handler.post {
+                    stopMocking()
+                    stopForegroundCompat()
+                    stopSelf()
+                }
+            }
+        }
     }
 
     private fun enableFusedMockMode() {
@@ -447,6 +491,7 @@ class MockLocationService : Service() {
         pushToProvider(LocationManager.NETWORK_PROVIDER, lat, lng, bearing, speed)
         pushToProvider(FUSED_PROVIDER_NAME, lat, lng, bearing, speed)
         pushToFusedLocationClient(lat, lng, bearing, speed)
+        reportTelemetry("heartbeat")
     }
 
     private fun buildMockLocation(provider: String, lat: Double, lng: Double, bearing: Float, speed: Float): Location {
@@ -523,6 +568,7 @@ class MockLocationService : Service() {
         removeTestProviderSafe(LocationManager.NETWORK_PROVIDER)
         removeTestProviderSafe(FUSED_PROVIDER_NAME)
 
+        reportTelemetry("stop")
         broadcastStatus(false)
     }
 

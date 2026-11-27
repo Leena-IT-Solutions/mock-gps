@@ -21,9 +21,10 @@ android {
         applicationId = "com.lits.mocklocation"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
         buildConfigField("String", "MAPS_API_KEY", "\"$mapsApiKey\"")
+        buildConfigField("String", "DEFAULT_API_BASE_URL", "\"http://192.168.1.2:8000\"")
     }
 
     buildTypes {
@@ -55,4 +56,5 @@ dependencies {
     implementation("androidx.constraintlayout:constraintlayout:2.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.google.android.gms:play-services-location:21.3.0")
+    implementation("com.razorpay:checkout:1.6.40")
 }

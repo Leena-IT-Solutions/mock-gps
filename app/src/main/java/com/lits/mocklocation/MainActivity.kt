@@ -22,6 +22,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.lits.mocklocation.databinding.ActivityMainBinding
+import com.razorpay.Checkout
+import com.razorpay.PaymentData
+import com.razorpay.PaymentResultWithDataListener
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -29,13 +32,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), PaymentResultWithDataListener {
 
     private lateinit var binding: ActivityMainBinding
     private var isMockRunning = false
     private var currentMode = MockLocationService.MODE_FIXED
     private val isRouteMode get() = (currentMode == MockLocationService.MODE_ROUTE)
     private var selectedDurationMinutes = 15
+    private var activeRazorpayOrderId: String? = null
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -82,6 +86,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        if (!SubscriptionManager.isLoggedIn(this)) {
+            startActivity(Intent(this, AuthActivity::class.java))
+            finish()
+            return
+        }
+
+        Checkout.preload(applicationContext)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
@@ -108,10 +120,16 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (!SubscriptionManager.isLoggedIn(this)) {
+            startActivity(Intent(this, AuthActivity::class.java))
+            finish()
+            return
+        }
         LocalAdbEngine.ensureMockLocationAppSelected(this)
         checkMockLocationPermission()
         checkBatteryOptimizationStatus()
         syncStateWithRunningService()
+        refreshSubscriptionBar()
 
         val filter = IntentFilter().apply {
             addAction(MockLocationService.ACTION_STATUS_CHANGED)
@@ -299,6 +317,146 @@ class MainActivity : AppCompatActivity() {
         return LocalAdbEngine.isSystemMockLocationAllowed(this)
     }
 
+    private fun refreshSubscriptionBar() {
+        updateSubscriptionUi(SubscriptionManager.getCachedSubscription(this))
+        CoroutineScope(Dispatchers.Main).launch {
+            val fresh = SubscriptionManager.refreshStatus(this@MainActivity)
+            if (!SubscriptionManager.isLoggedIn(this@MainActivity)) {
+                startActivity(Intent(this@MainActivity, AuthActivity::class.java))
+                finish()
+                return@launch
+            }
+            if (fresh != null) {
+                updateSubscriptionUi(fresh)
+                if (!fresh.isActive && isMockRunning) {
+                    stopMockService()
+                    Toast.makeText(this@MainActivity, "Subscription expired. Mocking stopped.", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun updateSubscriptionUi(sub: SubscriptionState) {
+        val userName = SubscriptionManager.getUserName(this)
+        val priceInt = sub.monthlyPrice.toInt()
+        if (sub.isActive) {
+            if (sub.status == "trial") {
+                binding.tvSubscriptionBadge.text = "🎁 FREE TRIAL • ${sub.daysRemaining}d left"
+                binding.tvSubscriptionBadge.setTextColor(Color.parseColor("#FBBF24"))
+                binding.btnSubscribePro.text = "💎 Upgrade ₹$priceInt/mo"
+            } else {
+                binding.tvSubscriptionBadge.text = "👑 PRO ACTIVE • ${sub.daysRemaining}d left"
+                binding.tvSubscriptionBadge.setTextColor(Color.parseColor("#34D399"))
+                binding.btnSubscribePro.text = "+30d ₹$priceInt"
+            }
+            binding.tvSubscriptionUser.text = "$userName • Valid till ${sub.expiresAtFormatted}"
+        } else {
+            binding.tvSubscriptionBadge.text = "⚠️ SUBSCRIPTION EXPIRED"
+            binding.tvSubscriptionBadge.setTextColor(Color.parseColor("#F87171"))
+            binding.tvSubscriptionUser.text = "$userName • Subscribe ₹$priceInt/month to unlock all features"
+            binding.btnSubscribePro.text = "💎 Pay ₹$priceInt/mo"
+        }
+    }
+
+    private fun showSubscriptionModal() {
+        val sub = SubscriptionManager.getCachedSubscription(this)
+        val priceInt = sub.monthlyPrice.toInt()
+        val statusLine = if (sub.isActive) {
+            "Current Status: ${sub.planName} (${sub.daysRemaining} days left, expires ${sub.expiresAtFormatted})"
+        } else {
+            "Current Status: EXPIRED"
+        }
+
+        val msg = "$statusLine\n\n" +
+                "💎 Monthly All-Access Plan — ₹$priceInt / 30 Days\n" +
+                "• 📍 Fixed GPS Mocking with Micro-Jitter\n" +
+                "• 🚗 Google Directions Route Simulation (Up to 12h)\n" +
+                "• 🌍 44 Major World Cities Auto-Jump\n" +
+                "• ⚡ 24/7 Background Service + WhatsApp & Maps Fused GPS\n" +
+                "• 🚀 Instant Auto-Approval via Razorpay"
+
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(
+            this,
+            com.google.android.material.R.style.ThemeOverlay_Material3_MaterialAlertDialog
+        )
+            .setTitle("👑 LITS Mock GPS Pro Subscription")
+            .setMessage(msg)
+            .setPositiveButton("💳 Pay ₹$priceInt via Razorpay") { _, _ ->
+                startRazorpaySubscriptionFlow()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun startRazorpaySubscriptionFlow() {
+        binding.btnSubscribePro.isEnabled = false
+        binding.btnSubscribePro.text = "⏳ Wait..."
+        CoroutineScope(Dispatchers.Main).launch {
+            val (order, errMsg) = SubscriptionManager.createRazorpayOrder(this@MainActivity)
+            binding.btnSubscribePro.isEnabled = true
+            updateSubscriptionUi(SubscriptionManager.getCachedSubscription(this@MainActivity))
+
+            if (order == null) {
+                Toast.makeText(this@MainActivity, errMsg, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+
+            activeRazorpayOrderId = order.orderId
+
+            // If live/test Razorpay Key ID is configured on the server, launch official Razorpay Checkout sheet
+            if (order.razorpayKeyId.isNotBlank()) {
+                try {
+                    val checkout = Checkout()
+                    checkout.setKeyID(order.razorpayKeyId)
+                    val options = JSONObject().apply {
+                        put("name", "LITS Mock GPS Pro")
+                        put("description", order.planName)
+                        put("order_id", order.orderId)
+                        put("currency", order.currency)
+                        put("amount", order.amountPaise)
+                        put("theme.color", "#4F46E5")
+                        put("prefill", JSONObject().apply {
+                            put("name", order.userName)
+                            put("email", order.userEmail)
+                            put("contact", order.userMobile)
+                        })
+                    }
+                    checkout.open(this@MainActivity, options)
+                } catch (e: Exception) {
+                    Toast.makeText(this@MainActivity, "Razorpay Checkout error: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            } else {
+                // Sandbox/Auto-Approval test mode when Razorpay Key ID hasn't been entered in Web Panel yet
+                val simulatedPaymentId = "pay_auto_" + System.currentTimeMillis()
+                val (ok, verifyMsg) = SubscriptionManager.verifyRazorpayPayment(
+                    this@MainActivity,
+                    order.orderId,
+                    simulatedPaymentId,
+                    "sandbox_auto_signature"
+                )
+                updateSubscriptionUi(SubscriptionManager.getCachedSubscription(this@MainActivity))
+                Toast.makeText(this@MainActivity, verifyMsg, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    override fun onPaymentSuccess(razorpayPaymentId: String?, paymentData: PaymentData?) {
+        val payId = razorpayPaymentId ?: paymentData?.paymentId ?: return
+        val ordId = paymentData?.orderId ?: activeRazorpayOrderId ?: ""
+        val sig = paymentData?.signature ?: ""
+
+        Toast.makeText(this, "⏳ Verifying payment & activating 30-day subscription...", Toast.LENGTH_SHORT).show()
+        CoroutineScope(Dispatchers.Main).launch {
+            val (_, msg) = SubscriptionManager.verifyRazorpayPayment(this@MainActivity, ordId, payId, sig)
+            updateSubscriptionUi(SubscriptionManager.getCachedSubscription(this@MainActivity))
+            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onPaymentError(code: Int, response: String?, paymentData: PaymentData?) {
+        Toast.makeText(this, "Payment cancelled or failed: ${response ?: "Error $code"}", Toast.LENGTH_LONG).show()
+    }
+
     private fun setupModeSwitching() {
         binding.btnModeFixed.setOnClickListener {
             switchMode(MockLocationService.MODE_FIXED)
@@ -378,6 +536,21 @@ class MainActivity : AppCompatActivity() {
             requestBatteryOptimizationExemption()
         }
 
+        binding.btnSubscribePro.setOnClickListener {
+            showSubscriptionModal()
+        }
+
+        binding.btnLogoutUser.setOnClickListener {
+            if (isMockRunning) {
+                stopMockService()
+            }
+            CoroutineScope(Dispatchers.Main).launch {
+                SubscriptionManager.logout(this@MainActivity)
+                startActivity(Intent(this@MainActivity, AuthActivity::class.java))
+                finish()
+            }
+        }
+
         binding.btnDevOptionsHeader.setOnClickListener {
             toggleDeveloperOptions()
         }
@@ -416,6 +589,12 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnStartMock.setOnClickListener {
             if (isMockRunning) return@setOnClickListener
+            val sub = SubscriptionManager.getCachedSubscription(this)
+            if (!sub.isActive) {
+                Toast.makeText(this, "Your subscription has expired. Subscribe for ₹${sub.monthlyPrice.toInt()}/month to continue!", Toast.LENGTH_LONG).show()
+                showSubscriptionModal()
+                return@setOnClickListener
+            }
             when (currentMode) {
                 MockLocationService.MODE_ROUTE -> startRouteMockService()
                 MockLocationService.MODE_RANDOM -> startRandomMockService()
