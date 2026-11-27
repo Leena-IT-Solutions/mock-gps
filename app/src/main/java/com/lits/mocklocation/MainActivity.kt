@@ -25,10 +25,8 @@ import com.lits.mocklocation.databinding.ActivityMainBinding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import rikka.shizuku.Shizuku
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -38,20 +36,6 @@ class MainActivity : AppCompatActivity() {
     private var currentMode = MockLocationService.MODE_FIXED
     private val isRouteMode get() = (currentMode == MockLocationService.MODE_ROUTE)
     private var selectedDurationMinutes = 15
-    private var pendingDevOptionsTargetState: Int? = null
-
-    private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
-        if (requestCode == 1001 && grantResult == PackageManager.PERMISSION_GRANTED) {
-            val target = pendingDevOptionsTargetState ?: if (isDeveloperOptionsEnabled()) 0 else 1
-            if (runShizukuGrantAndToggle(target)) {
-                runOnUiThread {
-                    checkMockLocationPermission()
-                    val label = if (target == 1) "ON" else "OFF"
-                    Toast.makeText(this, "✅ Developer Options turned $label in-app!", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -115,10 +99,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         askRequiredPermissions()
-        LocalAdbEngine.startDiscovery(this, showPairingNotification = false)
-        try {
-            Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
-        } catch (_: Exception) {}
+        LocalAdbEngine.startDiscovery(this)
         setupModeSwitching()
         setupListeners()
         updateUiState(false, MockLocationService.MODE_FIXED)
@@ -150,13 +131,6 @@ class MainActivity : AppCompatActivity() {
         try {
             unregisterReceiver(statusReceiver)
         } catch (_: Exception) {}
-    }
-
-    override fun onDestroy() {
-        try {
-            Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
-        } catch (_: Exception) {}
-        super.onDestroy()
     }
 
     private fun requestBatteryOptimizationExemption() {
@@ -280,141 +254,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun isDeveloperOptionsEnabled(): Boolean {
-        return try {
-            Settings.Global.getInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
-        } catch (e: Exception) {
-            false
-        }
+        return LocalAdbEngine.isDeveloperOptionsEnabled(this)
     }
 
     private fun toggleDeveloperOptions() {
         val currentlyEnabled = isDeveloperOptionsEnabled()
         val targetState = if (currentlyEnabled) 0 else 1
-        pendingDevOptionsTargetState = targetState
         val stateLabel = if (targetState == 1) "ON" else "OFF"
 
-        // 1. Try direct in-app Settings.Global write
-        if (tryWriteDeveloperOptionsDirect(targetState)) {
-            checkMockLocationPermission()
-            Toast.makeText(this, "✅ Developer Options turned $stateLabel", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        // 2. Try Root shell (su) if available
-        if (tryRootGrantAndToggle(targetState)) {
-            checkMockLocationPermission()
-            Toast.makeText(this, "✅ Developer Options turned $stateLabel", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        // 3. Try Shizuku if running
-        try {
-            if (Shizuku.pingBinder()) {
-                if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-                    if (runShizukuGrantAndToggle(targetState)) {
-                        checkMockLocationPermission()
-                        Toast.makeText(this, "✅ Developer Options turned $stateLabel", Toast.LENGTH_SHORT).show()
-                        return
-                    }
-                } else {
-                    Shizuku.requestPermission(1001)
-                    return
-                }
-            }
-        } catch (_: Exception) {}
-
-        // 4. Built-in LocalAdbEngine + DevOptionsAutoService (Zero manual code/port entry!)
         binding.btnToggleDevOptions.isEnabled = false
-        binding.btnToggleDevOptions.text = "WAIT..."
         CoroutineScope(Dispatchers.Main).launch {
-            val handledByBuiltInAdb = LocalAdbEngine.executeSelfGrantAndToggle(this@MainActivity, targetState)
+            LocalAdbEngine.toggleDeveloperOptionsInApp(this@MainActivity, targetState)
             binding.btnToggleDevOptions.isEnabled = true
             checkMockLocationPermission()
-
-            if (handledByBuiltInAdb || isDeveloperOptionsEnabled() == (targetState == 1)) {
-                Toast.makeText(this@MainActivity, "✅ Developer Options turned $stateLabel!", Toast.LENGTH_SHORT).show()
-            } else if (DevOptionsAutoService.isServiceEnabled(this@MainActivity)) {
-                // App automatically toggles the Developer Options switch and returns straight to Mock GPS
-                DevOptionsAutoService.requestAutoToggle(this@MainActivity, targetState)
-            } else {
-                // Enable DevOptionsAutoService once; as soon as flipped ON, it auto-toggles and returns to Mock GPS!
-                DevOptionsAutoService.pendingTargetState = targetState
-                DevOptionsAutoService.pendingStartTimestamp = System.currentTimeMillis() + 60000L
-                DevOptionsAutoService.returnToAppOnConnect = true
-                Toast.makeText(
-                    this@MainActivity,
-                    "Turn ON 'Mock GPS Auto-Toggle' once — it will automatically toggle Developer Options and return!",
-                    Toast.LENGTH_LONG
-                ).show()
-                try {
-                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                } catch (_: Exception) {}
-            }
-        }
-    }
-
-    private fun tryWriteDeveloperOptionsDirect(targetState: Int): Boolean {
-        return try {
-            val wroteGlobal = Settings.Global.putInt(
-                contentResolver,
-                Settings.Global.DEVELOPMENT_SETTINGS_ENABLED,
-                targetState
-            )
-            try {
-                Settings.Secure.putInt(
-                    contentResolver,
-                    Settings.Global.DEVELOPMENT_SETTINGS_ENABLED,
-                    targetState
-                )
-            } catch (_: Exception) {}
-            if (targetState == 0) {
-                try {
-                    Settings.Global.putInt(contentResolver, Settings.Global.ADB_ENABLED, 0)
-                } catch (_: Exception) {}
-            }
-            wroteGlobal && isDeveloperOptionsEnabled() == (targetState == 1)
-        } catch (_: SecurityException) {
-            false
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun tryRootGrantAndToggle(targetState: Int): Boolean {
-        return try {
-            val cmd = "pm grant $packageName android.permission.WRITE_SECURE_SETTINGS; " +
-                    "appops set $packageName MOCK_LOCATION allow; " +
-                    "settings put global development_settings_enabled $targetState"
-            val process = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
-            val exitCode = process.waitFor()
-            if (exitCode == 0) {
-                tryWriteDeveloperOptionsDirect(targetState) || isDeveloperOptionsEnabled() == (targetState == 1)
-            } else {
-                false
-            }
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun runShizukuGrantAndToggle(targetState: Int): Boolean {
-        return try {
-            val cmd = "pm grant $packageName android.permission.WRITE_SECURE_SETTINGS && " +
-                    "appops set $packageName MOCK_LOCATION allow && " +
-                    "settings put global development_settings_enabled $targetState"
-            val newProcessMethod = Shizuku::class.java.getDeclaredMethod(
-                "newProcess",
-                Array<String>::class.java,
-                Array<String>::class.java,
-                String::class.java
-            )
-            newProcessMethod.isAccessible = true
-            val process = newProcessMethod.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
-            process.waitFor()
-            tryWriteDeveloperOptionsDirect(targetState) || isDeveloperOptionsEnabled() == (targetState == 1)
-        } catch (e: Exception) {
-            e.printStackTrace()
-            false
+            Toast.makeText(this@MainActivity, "✅ Developer Options turned $stateLabel", Toast.LENGTH_SHORT).show()
         }
     }
 

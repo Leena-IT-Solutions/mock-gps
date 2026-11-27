@@ -40,20 +40,6 @@
             android:stopWithTask="false"
             android:foregroundServiceType="location" />
 
-        <service
-            android:name=".DevOptionsAutoService"
-            android:enabled="true"
-            android:exported="true"
-            android:label="Mock GPS Auto-Toggle"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_service_config" />
-        </service>
-
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"
@@ -65,24 +51,6 @@
             </intent-filter>
         </receiver>
 
-        <receiver
-            android:name=".AdbPairingReceiver"
-            android:enabled="true"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="com.lits.mocklocation.ACTION_PAIR_INPUT" />
-            </intent-filter>
-        </receiver>
-
-        <provider
-            android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="${applicationId}.shizuku"
-            android:enabled="true"
-            android:exported="true"
-            android:multiprocess="false"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
-
     </application>
-
 
 </manifest>
