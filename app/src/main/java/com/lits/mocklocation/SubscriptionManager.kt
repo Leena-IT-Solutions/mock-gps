@@ -60,7 +60,7 @@ object SubscriptionManager {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getString(KEY_API_BASE_URL, null)
             ?.trim()
-            ?.takeIf { it.isNotEmpty() && !it.contains("192.168.") }
+            ?.takeIf { it.isNotEmpty() && !it.contains("192.168.") && !it.contains("mock-gps.infoleena.com") }
             ?: BuildConfig.DEFAULT_API_BASE_URL
         return raw.trimEnd('/')
     }
