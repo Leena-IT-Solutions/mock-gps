@@ -21,8 +21,8 @@ android {
         applicationId = "com.lits.mocklocation"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
         buildConfigField("String", "MAPS_API_KEY", "\"$mapsApiKey\"")
     }
 
@@ -54,4 +54,5 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.constraintlayout:constraintlayout:2.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("com.google.android.gms:play-services-location:21.3.0")
 }

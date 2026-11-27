@@ -20,13 +20,18 @@ import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationServices
 import kotlin.random.Random
 
 class MockLocationService : Service() {
 
     private lateinit var locationManager: LocationManager
+    private lateinit var fusedLocationClient: FusedLocationProviderClient
     private val handler = Handler(Looper.getMainLooper())
     private var isMocking = false
+    private var fusedMockModeEnabled = false
+    private var subTick = 0
 
     private var mockMode = MODE_FIXED
 
@@ -42,13 +47,15 @@ class MockLocationService : Service() {
     private val updateRunnable = object : Runnable {
         override fun run() {
             if (isMocking) {
+                val advanceSecond = (subTick % 2 == 0)
+                subTick++
                 when (mockMode) {
-                    MODE_ROUTE -> stepRouteMocking()
-                    MODE_RANDOM -> stepRandomCityMocking()
+                    MODE_ROUTE -> stepRouteMocking(advanceSecond)
+                    MODE_RANDOM -> stepRandomCityMocking(advanceSecond)
                     else -> stepFixedMocking()
                 }
-                // Stream updates at exactly 1Hz (1000ms)
-                handler.postDelayed(this, 1000)
+                // Stream updates at 2Hz (500ms) so FusedLocationProviderClient (WhatsApp/Maps) never falls back to real Wi-Fi/Cell location
+                handler.postDelayed(this, 500)
             }
         }
     }
@@ -56,6 +63,7 @@ class MockLocationService : Service() {
     override fun onCreate() {
         super.onCreate()
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
         createNotificationChannel()
     }
 
@@ -274,16 +282,31 @@ class MockLocationService : Service() {
         isRunning = true
         isRouteRunning = (mockMode == MODE_ROUTE)
         isRandomRunning = (mockMode == MODE_RANDOM)
+        subTick = 0
         acquireWakeLock()
         LocalAdbEngine.ensureMockLocationAppSelected(this)
 
         setupTestProvider(LocationManager.GPS_PROVIDER)
         setupTestProvider(LocationManager.NETWORK_PROVIDER)
+        setupTestProvider(FUSED_PROVIDER_NAME)
+        enableFusedMockMode()
 
         handler.removeCallbacks(updateRunnable)
         handler.post(updateRunnable)
 
         broadcastStatus(true)
+    }
+
+    private fun enableFusedMockMode() {
+        try {
+            fusedLocationClient.setMockMode(true)
+                .addOnSuccessListener { fusedMockModeEnabled = true }
+                .addOnFailureListener { fusedMockModeEnabled = false }
+        } catch (e: SecurityException) {
+            fusedMockModeEnabled = false
+        } catch (e: Exception) {
+            fusedMockModeEnabled = false
+        }
     }
 
     private fun setupTestProvider(provider: String) {
@@ -323,11 +346,10 @@ class MockLocationService : Service() {
         currentMockBearing = currentBearing
         currentMockSpeed = 0.0f
 
-        pushToProvider(LocationManager.GPS_PROVIDER, jitterLat, jitterLng, currentBearing, 0.0f)
-        pushToProvider(LocationManager.NETWORK_PROVIDER, jitterLat, jitterLng, currentBearing, 0.0f)
+        pushAllProviders(jitterLat, jitterLng, currentBearing, 0.0f)
     }
 
-    private fun stepRouteMocking() {
+    private fun stepRouteMocking(advanceSecond: Boolean) {
         val point = RouteRepository.getCurrentPoint()
         if (point == null) {
             stepFixedMocking()
@@ -348,8 +370,9 @@ class MockLocationService : Service() {
         val jitterLat = targetLatitude + (Random.nextDouble(-0.000004, 0.000004))
         val jitterLng = targetLongitude + (Random.nextDouble(-0.000004, 0.000004))
 
-        pushToProvider(LocationManager.GPS_PROVIDER, jitterLat, jitterLng, currentBearing, currentSpeed)
-        pushToProvider(LocationManager.NETWORK_PROVIDER, jitterLat, jitterLng, currentBearing, currentSpeed)
+        pushAllProviders(jitterLat, jitterLng, currentBearing, currentSpeed)
+
+        if (!advanceSecond) return
 
         val progress = RouteRepository.getProgressPercent()
         val reached = RouteRepository.hasReachedDestination()
@@ -370,7 +393,7 @@ class MockLocationService : Service() {
         }
     }
 
-    private fun stepRandomCityMocking() {
+    private fun stepRandomCityMocking(advanceSecond: Boolean) {
         val city = WorldCityRepository.getCurrentCity()
         targetLatitude = city.lat
         targetLongitude = city.lng
@@ -390,8 +413,9 @@ class MockLocationService : Service() {
         val jitterLat = targetLatitude + Random.nextDouble(-0.000008, 0.000008)
         val jitterLng = targetLongitude + Random.nextDouble(-0.000008, 0.000008)
 
-        pushToProvider(LocationManager.GPS_PROVIDER, jitterLat, jitterLng, 0f, 0f)
-        pushToProvider(LocationManager.NETWORK_PROVIDER, jitterLat, jitterLng, 0f, 0f)
+        pushAllProviders(jitterLat, jitterLng, 0f, 0f)
+
+        if (!advanceSecond) return
 
         randomSecondsRemaining--
 
@@ -418,28 +442,62 @@ class MockLocationService : Service() {
         }
     }
 
+    private fun pushAllProviders(lat: Double, lng: Double, bearing: Float, speed: Float) {
+        pushToProvider(LocationManager.GPS_PROVIDER, lat, lng, bearing, speed)
+        pushToProvider(LocationManager.NETWORK_PROVIDER, lat, lng, bearing, speed)
+        pushToProvider(FUSED_PROVIDER_NAME, lat, lng, bearing, speed)
+        pushToFusedLocationClient(lat, lng, bearing, speed)
+    }
+
+    private fun buildMockLocation(provider: String, lat: Double, lng: Double, bearing: Float, speed: Float): Location {
+        return Location(provider).apply {
+            latitude = lat
+            longitude = lng
+            altitude = 15.0
+            this.bearing = bearing
+            this.speed = speed
+            accuracy = 1.5f + Random.nextFloat() * 0.8f
+            time = System.currentTimeMillis()
+            elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                bearingAccuracyDegrees = 1.0f
+                verticalAccuracyMeters = 0.8f
+                speedAccuracyMetersPerSecond = 0.3f
+            }
+        }
+    }
+
     private fun pushToProvider(provider: String, lat: Double, lng: Double, bearing: Float, speed: Float) {
         try {
-            val loc = Location(provider).apply {
-                latitude = lat
-                longitude = lng
-                altitude = 15.0
-                this.bearing = bearing
-                this.speed = speed
-                accuracy = 1.2f + Random.nextFloat() * 0.8f
-                time = System.currentTimeMillis()
-                elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    bearingAccuracyDegrees = 1.0f
-                    verticalAccuracyMeters = 0.8f
-                    speedAccuracyMetersPerSecond = 0.3f
-                }
-            }
+            val loc = buildMockLocation(provider, lat, lng, bearing, speed)
             locationManager.setTestProviderLocation(provider, loc)
+        } catch (_: IllegalArgumentException) {
+            // Provider was removed or not yet added; re-register it
+            setupTestProvider(provider)
+            try {
+                val loc = buildMockLocation(provider, lat, lng, bearing, speed)
+                locationManager.setTestProviderLocation(provider, loc)
+            } catch (_: Exception) {}
         } catch (e: Exception) {
             e.printStackTrace()
         }
+    }
+
+    private fun pushToFusedLocationClient(lat: Double, lng: Double, bearing: Float, speed: Float) {
+        try {
+            if (!fusedMockModeEnabled) {
+                enableFusedMockMode()
+            }
+            val fusedLoc = buildMockLocation(LocationManager.GPS_PROVIDER, lat, lng, bearing, speed)
+            fusedLocationClient.setMockLocation(fusedLoc)
+                .addOnFailureListener {
+                    fusedMockModeEnabled = false
+                    enableFusedMockMode()
+                }
+        } catch (_: SecurityException) {
+            fusedMockModeEnabled = false
+        } catch (_: Exception) {}
     }
 
     private fun stopMocking() {
@@ -447,6 +505,7 @@ class MockLocationService : Service() {
         isRunning = false
         isRouteRunning = false
         isRandomRunning = false
+        fusedMockModeEnabled = false
         mockMode = MODE_FIXED
         currentMockMode = MODE_FIXED
         RouteRepository.isRouteActive = false
@@ -456,8 +515,13 @@ class MockLocationService : Service() {
 
         clearState()
 
+        try {
+            fusedLocationClient.setMockMode(false)
+        } catch (_: Exception) {}
+
         removeTestProviderSafe(LocationManager.GPS_PROVIDER)
         removeTestProviderSafe(LocationManager.NETWORK_PROVIDER)
+        removeTestProviderSafe(FUSED_PROVIDER_NAME)
 
         broadcastStatus(false)
     }
@@ -767,6 +831,7 @@ class MockLocationService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        const val FUSED_PROVIDER_NAME = "fused"
         const val CHANNEL_ID = "mock_location_service_channel"
         const val NOTIFICATION_ID = 2026
 
