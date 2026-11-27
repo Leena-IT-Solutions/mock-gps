@@ -41,6 +41,13 @@ class MainActivity : AppCompatActivity(), PaymentResultWithDataListener {
     private var selectedDurationMinutes = 15
     private var activeRazorpayOrderId: String? = null
     private var updatePromptShownInSession = false
+    private var currentNavPage = PAGE_MAP
+
+    companion object {
+        private const val PAGE_MAP = 0
+        private const val PAGE_SUBSCRIPTION = 1
+        private const val PAGE_SETTINGS = 2
+    }
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -113,10 +120,46 @@ class MainActivity : AppCompatActivity(), PaymentResultWithDataListener {
 
         askRequiredPermissions()
         LocalAdbEngine.startDiscovery(this)
+        setupBottomPageNavigation()
         setupModeSwitching()
         setupListeners()
         updateUiState(false, MockLocationService.MODE_FIXED)
         setupMapWebView()
+    }
+
+    private fun setupBottomPageNavigation() {
+        binding.btnNavMap.setOnClickListener {
+            switchNavPage(PAGE_MAP)
+        }
+        binding.btnNavSubscription.setOnClickListener {
+            switchNavPage(PAGE_SUBSCRIPTION)
+        }
+        binding.btnNavSettings.setOnClickListener {
+            switchNavPage(PAGE_SETTINGS)
+        }
+        switchNavPage(PAGE_MAP)
+    }
+
+    private fun switchNavPage(page: Int) {
+        currentNavPage = page
+        binding.pageMapStudio.visibility = if (page == PAGE_MAP) android.view.View.VISIBLE else android.view.View.GONE
+        binding.pageSubscription.visibility = if (page == PAGE_SUBSCRIPTION) android.view.View.VISIBLE else android.view.View.GONE
+        binding.pageSettings.visibility = if (page == PAGE_SETTINGS) android.view.View.VISIBLE else android.view.View.GONE
+
+        val navButtons = listOf(
+            binding.btnNavMap to PAGE_MAP,
+            binding.btnNavSubscription to PAGE_SUBSCRIPTION,
+            binding.btnNavSettings to PAGE_SETTINGS
+        )
+        for ((btn, p) in navButtons) {
+            if (p == page) {
+                btn.setBackgroundColor(Color.parseColor("#4F46E5"))
+                btn.setTextColor(Color.WHITE)
+            } else {
+                btn.setBackgroundColor(Color.TRANSPARENT)
+                btn.setTextColor(Color.parseColor("#94A3B8"))
+            }
+        }
     }
 
     override fun onResume() {
@@ -177,11 +220,19 @@ class MainActivity : AppCompatActivity(), PaymentResultWithDataListener {
             if (isIgnoring) {
                 binding.btnBatteryOptimization.text = "⚡ 24/7 ON"
                 binding.btnBatteryOptimization.setTextColor(Color.parseColor("#38BDF8"))
-                binding.cardBatteryWarning.visibility = android.view.View.GONE
+                binding.tvBatteryStatusTitle.text = "🔋 24/7 Background WakeLock: ACTIVE"
+                binding.tvBatteryStatusTitle.setTextColor(Color.parseColor("#34D399"))
+                binding.tvBatteryStatusDesc.text = "✅ Unrestricted battery enabled. Location mocking runs 24/7 even when screen is off."
+                binding.btnGrantBatteryExemption.text = "✅ 24/7 Unrestricted Battery Enabled"
+                binding.btnGrantBatteryExemption.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#065F46"))
             } else {
                 binding.btnBatteryOptimization.text = "⚠️ 24/7 OFF"
                 binding.btnBatteryOptimization.setTextColor(Color.parseColor("#F59E0B"))
-                binding.cardBatteryWarning.visibility = android.view.View.VISIBLE
+                binding.tvBatteryStatusTitle.text = "⚠️ 24/7 Background Run Restricted"
+                binding.tvBatteryStatusTitle.setTextColor(Color.parseColor("#FBBF24"))
+                binding.tvBatteryStatusDesc.text = "Allow Unrestricted battery so location mocking runs continuously 24/7 when screen is off."
+                binding.btnGrantBatteryExemption.text = "Allow 24/7 Unrestricted Battery"
+                binding.btnGrantBatteryExemption.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#2563EB"))
             }
         }
     }
@@ -271,7 +322,15 @@ class MainActivity : AppCompatActivity(), PaymentResultWithDataListener {
             binding.btnToggleDevOptions.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#10B981"))
         }
 
-        binding.cardWarning.visibility = if (isMockAllowed) android.view.View.GONE else android.view.View.VISIBLE
+        if (isMockAllowed) {
+            binding.tvMockPermissionStatusTitle.text = "✅ Mock Location Engine: READY"
+            binding.tvMockPermissionStatusTitle.setTextColor(Color.parseColor("#34D399"))
+            binding.tvMockPermissionStatusDesc.text = "LITS Mock GPS Pro is authorized as the system Mock Location App (GPS + Network + Fused)."
+        } else {
+            binding.tvMockPermissionStatusTitle.text = "⚠️ Mock Location App Not Selected"
+            binding.tvMockPermissionStatusTitle.setTextColor(Color.parseColor("#FCA5A5"))
+            binding.tvMockPermissionStatusDesc.text = "Tap 'Auto-Set via ADB Engine' or open Developer Options and select 'LITS Mock GPS'."
+        }
     }
 
     private fun isDeveloperOptionsEnabled(): Boolean {
@@ -355,6 +414,15 @@ class MainActivity : AppCompatActivity(), PaymentResultWithDataListener {
             (sub.latestVersionName.isNotBlank() && sub.latestVersionName != BuildConfig.VERSION_NAME && sub.latestVersionCode >= BuildConfig.VERSION_CODE)
 
         if (hasUpdate) {
+            binding.tvSettingsAppVersionTitle.text = "🚀 Update Available: v${sub.latestVersionName}"
+            binding.tvSettingsAppVersionTitle.setTextColor(Color.parseColor("#FBBF24"))
+            binding.tvSettingsAppVersionSubtitle.text =
+                "Installed: v${BuildConfig.VERSION_NAME} → Latest: v${sub.latestVersionName}\n" +
+                (if (sub.releaseNotes.isNotBlank()) sub.releaseNotes else "Tap below to download and install the update.")
+            binding.btnCheckAppUpdateManual.text = "⬇ Download & Install v${sub.latestVersionName}"
+            binding.btnCheckAppUpdateManual.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#10B981"))
+            binding.btnNavSettings.text = "⚙️ Settings • 1"
+
             showAppUpdateBanner(
                 sub.latestVersionName,
                 sub.releaseNotes,
@@ -363,6 +431,12 @@ class MainActivity : AppCompatActivity(), PaymentResultWithDataListener {
             )
         } else {
             binding.cardAppUpdateBanner.visibility = android.view.View.GONE
+            binding.tvSettingsAppVersionTitle.text = "✅ App is Up to Date (v${BuildConfig.VERSION_NAME})"
+            binding.tvSettingsAppVersionTitle.setTextColor(Color.parseColor("#34D399"))
+            binding.tvSettingsAppVersionSubtitle.text = "Installed Version: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+            binding.btnCheckAppUpdateManual.text = "🔄 Check for App Update"
+            binding.btnCheckAppUpdateManual.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#4F46E5"))
+            binding.btnNavSettings.text = "⚙️ Settings"
         }
     }
 
@@ -414,24 +488,39 @@ class MainActivity : AppCompatActivity(), PaymentResultWithDataListener {
 
     private fun updateSubscriptionUi(sub: SubscriptionState) {
         val userName = SubscriptionManager.getUserName(this)
+        val userEmail = SubscriptionManager.getUserEmail(this)
+        val userMobile = SubscriptionManager.getUserMobile(this)
+        val deviceModel = SubscriptionManager.getDeviceModel()
+        val deviceId = SubscriptionManager.getDeviceId(this)
         val priceInt = sub.monthlyPrice.toInt()
+
         if (sub.isActive) {
             if (sub.status == "trial") {
                 binding.tvSubscriptionBadge.text = "🎁 FREE TRIAL • ${sub.daysRemaining}d left"
                 binding.tvSubscriptionBadge.setTextColor(Color.parseColor("#FBBF24"))
-                binding.btnSubscribePro.text = "💎 Upgrade ₹$priceInt/mo"
+                binding.btnSubscribePro.text = "💎 Upgrade to Monthly Pro — ₹$priceInt/mo"
+                binding.btnNavSubscription.text = "🎁 Trial (${sub.daysRemaining}d)"
             } else {
                 binding.tvSubscriptionBadge.text = "👑 PRO ACTIVE • ${sub.daysRemaining}d left"
                 binding.tvSubscriptionBadge.setTextColor(Color.parseColor("#34D399"))
-                binding.btnSubscribePro.text = "+30d ₹$priceInt"
+                binding.btnSubscribePro.text = "💎 Extend +30 Days — ₹$priceInt"
+                binding.btnNavSubscription.text = "👑 Pro (${sub.daysRemaining}d)"
             }
             binding.tvSubscriptionUser.text = "$userName • Valid till ${sub.expiresAtFormatted}"
         } else {
             binding.tvSubscriptionBadge.text = "⚠️ SUBSCRIPTION EXPIRED"
             binding.tvSubscriptionBadge.setTextColor(Color.parseColor("#F87171"))
             binding.tvSubscriptionUser.text = "$userName • Subscribe ₹$priceInt/month to unlock all features"
-            binding.btnSubscribePro.text = "💎 Pay ₹$priceInt/mo"
+            binding.btnSubscribePro.text = "💎 Pay ₹$priceInt/month via Razorpay"
+            binding.btnNavSubscription.text = "⚠️ Expired"
         }
+
+        binding.tvAccountDetails.text =
+            "Name   : $userName\n" +
+            "Email  : $userEmail\n" +
+            "Mobile : $userMobile\n" +
+            "Device : $deviceModel\n" +
+            "ID     : $deviceId"
     }
 
     private fun showSubscriptionModal() {
@@ -605,7 +694,7 @@ class MainActivity : AppCompatActivity(), PaymentResultWithDataListener {
 
     private fun setupListeners() {
         binding.btnBatteryOptimization.setOnClickListener {
-            requestBatteryOptimizationExemption()
+            switchNavPage(PAGE_SETTINGS)
         }
 
         binding.btnGrantBatteryExemption.setOnClickListener {
@@ -613,7 +702,25 @@ class MainActivity : AppCompatActivity(), PaymentResultWithDataListener {
         }
 
         binding.btnSubscribePro.setOnClickListener {
-            showSubscriptionModal()
+            startRazorpaySubscriptionFlow()
+        }
+
+        binding.btnCheckAppUpdateManual.setOnClickListener {
+            binding.btnCheckAppUpdateManual.isEnabled = false
+            binding.btnCheckAppUpdateManual.text = "⏳ Checking server..."
+            CoroutineScope(Dispatchers.Main).launch {
+                val info = SubscriptionManager.checkAppVersion(this@MainActivity)
+                binding.btnCheckAppUpdateManual.isEnabled = true
+                if (info != null && info.isUpdateAvailable) {
+                    showAppUpdateBanner(info.latestVersionName, info.releaseNotes, info.downloadUrl, showDialog = true)
+                    openApkUpdateDownload(info.downloadUrl)
+                } else {
+                    binding.tvSettingsAppVersionTitle.text = "✅ App is Up to Date (v${BuildConfig.VERSION_NAME})"
+                    binding.tvSettingsAppVersionSubtitle.text = "You are running the latest version v${BuildConfig.VERSION_NAME}."
+                    binding.btnCheckAppUpdateManual.text = "🔄 Check for App Update"
+                    Toast.makeText(this@MainActivity, "✅ You are already on the latest version (v${BuildConfig.VERSION_NAME})!", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
 
         binding.btnLogoutUser.setOnClickListener {
@@ -628,7 +735,7 @@ class MainActivity : AppCompatActivity(), PaymentResultWithDataListener {
         }
 
         binding.btnDevOptionsHeader.setOnClickListener {
-            toggleDeveloperOptions()
+            switchNavPage(PAGE_SETTINGS)
         }
 
         binding.btnToggleDevOptions.setOnClickListener {
@@ -668,6 +775,7 @@ class MainActivity : AppCompatActivity(), PaymentResultWithDataListener {
             val sub = SubscriptionManager.getCachedSubscription(this)
             if (!sub.isActive) {
                 Toast.makeText(this, "Your subscription has expired. Subscribe for ₹${sub.monthlyPrice.toInt()}/month to continue!", Toast.LENGTH_LONG).show()
+                switchNavPage(PAGE_SUBSCRIPTION)
                 showSubscriptionModal()
                 return@setOnClickListener
             }
