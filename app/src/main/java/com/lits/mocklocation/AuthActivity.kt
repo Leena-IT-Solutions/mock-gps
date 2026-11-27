@@ -45,6 +45,32 @@ class AuthActivity : AppCompatActivity() {
         binding.btnSubmitAuth.setOnClickListener {
             submitAuth()
         }
+
+        checkForAppUpdateOnAuth()
+    }
+
+    private fun checkForAppUpdateOnAuth() {
+        CoroutineScope(Dispatchers.Main).launch {
+            val info = SubscriptionManager.checkAppVersion(this@AuthActivity) ?: return@launch
+            if (info.isUpdateAvailable) {
+                binding.cardAuthUpdateBanner.visibility = View.VISIBLE
+                binding.tvAuthUpdateTitle.text = "🚀 Update Available: v${info.latestVersionName}"
+                binding.tvAuthUpdateSubtitle.text = if (info.releaseNotes.isNotBlank()) {
+                    info.releaseNotes
+                } else {
+                    "Current: v${BuildConfig.VERSION_NAME} • Tap Update to install v${info.latestVersionName}"
+                }
+                binding.btnAuthUpdateNow.setOnClickListener {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.downloadUrl)))
+                    } catch (e: Exception) {
+                        Toast.makeText(this@AuthActivity, "Opening download: ${info.downloadUrl}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            } else {
+                binding.cardAuthUpdateBanner.visibility = View.GONE
+            }
+        }
     }
 
     private fun switchAuthTab(register: Boolean) {

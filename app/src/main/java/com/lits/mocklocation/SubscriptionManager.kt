@@ -23,7 +23,11 @@ data class SubscriptionState(
     val expiresAtFormatted: String = "Expired",
     val daysRemaining: Int = 0,
     val hoursRemaining: Int = 0,
-    val razorpayKeyId: String = ""
+    val razorpayKeyId: String = "",
+    val latestVersionName: String = BuildConfig.VERSION_NAME,
+    val latestVersionCode: Int = BuildConfig.VERSION_CODE,
+    val releaseNotes: String = "",
+    val downloadUrl: String = "${BuildConfig.DEFAULT_API_BASE_URL}/download-app"
 )
 
 data class RazorpayOrderInfo(
@@ -36,6 +40,14 @@ data class RazorpayOrderInfo(
     val userName: String,
     val userEmail: String,
     val userMobile: String
+)
+
+data class AppVersionInfo(
+    val latestVersionName: String,
+    val latestVersionCode: Int,
+    val releaseNotes: String,
+    val downloadUrl: String,
+    val isUpdateAvailable: Boolean
 )
 
 object SubscriptionManager {
@@ -55,6 +67,10 @@ object SubscriptionManager {
     private const val KEY_SUB_DAYS_LEFT = "key_sub_days_left"
     private const val KEY_SUB_HOURS_LEFT = "key_sub_hours_left"
     private const val KEY_RAZORPAY_KEY = "key_razorpay_key"
+    private const val KEY_LATEST_VERSION_NAME = "key_latest_version_name"
+    private const val KEY_LATEST_VERSION_CODE = "key_latest_version_code"
+    private const val KEY_RELEASE_NOTES = "key_release_notes"
+    private const val KEY_DOWNLOAD_URL = "key_download_url"
 
     fun getApiBaseUrl(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -100,7 +116,11 @@ object SubscriptionManager {
             expiresAtFormatted = prefs.getString(KEY_SUB_EXPIRES_FMT, "Expired") ?: "Expired",
             daysRemaining = prefs.getInt(KEY_SUB_DAYS_LEFT, 0),
             hoursRemaining = prefs.getInt(KEY_SUB_HOURS_LEFT, 0),
-            razorpayKeyId = prefs.getString(KEY_RAZORPAY_KEY, "") ?: ""
+            razorpayKeyId = prefs.getString(KEY_RAZORPAY_KEY, "") ?: "",
+            latestVersionName = prefs.getString(KEY_LATEST_VERSION_NAME, BuildConfig.VERSION_NAME) ?: BuildConfig.VERSION_NAME,
+            latestVersionCode = prefs.getInt(KEY_LATEST_VERSION_CODE, BuildConfig.VERSION_CODE),
+            releaseNotes = prefs.getString(KEY_RELEASE_NOTES, "") ?: "",
+            downloadUrl = prefs.getString(KEY_DOWNLOAD_URL, "${getApiBaseUrl(context)}/download-app") ?: "${getApiBaseUrl(context)}/download-app"
         )
     }
 
@@ -273,6 +293,38 @@ object SubscriptionManager {
         null
     }
 
+    suspend fun checkAppVersion(context: Context): AppVersionInfo? = withContext(Dispatchers.IO) {
+        val (code, body) = executeJsonRequest(context, "/api/app-version", "GET", null, authenticated = false)
+        if (code in 200..299 && body != null) {
+            try {
+                val root = JSONObject(body)
+                val latestName = root.optString("version_name", BuildConfig.VERSION_NAME)
+                val latestCode = root.optInt("version_code", BuildConfig.VERSION_CODE)
+                val notes = root.optString("release_notes", "")
+                val dlUrl = root.optString("download_url", "${getApiBaseUrl(context)}/download-app")
+                val hasUpdate = latestCode > BuildConfig.VERSION_CODE ||
+                    (latestName.isNotBlank() && latestName != BuildConfig.VERSION_NAME && latestCode >= BuildConfig.VERSION_CODE)
+
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_LATEST_VERSION_NAME, latestName)
+                    .putInt(KEY_LATEST_VERSION_CODE, latestCode)
+                    .putString(KEY_RELEASE_NOTES, notes)
+                    .putString(KEY_DOWNLOAD_URL, dlUrl)
+                    .apply()
+
+                return@withContext AppVersionInfo(
+                    latestVersionName = latestName,
+                    latestVersionCode = latestCode,
+                    releaseNotes = notes,
+                    downloadUrl = dlUrl,
+                    isUpdateAvailable = hasUpdate
+                )
+            } catch (_: Exception) {}
+        }
+        null
+    }
+
     suspend fun logout(context: Context) = withContext(Dispatchers.IO) {
         try {
             executeJsonRequest(context, "/api/logout", "POST", JSONObject(), authenticated = true)
@@ -328,6 +380,10 @@ object SubscriptionManager {
             .putInt(KEY_SUB_DAYS_LEFT, subObj.optInt("days_remaining", 0))
             .putInt(KEY_SUB_HOURS_LEFT, subObj.optInt("hours_remaining", 0))
             .putString(KEY_RAZORPAY_KEY, subObj.optString("razorpay_key_id", ""))
+            .putString(KEY_LATEST_VERSION_NAME, subObj.optString("latest_version_name", BuildConfig.VERSION_NAME))
+            .putInt(KEY_LATEST_VERSION_CODE, subObj.optInt("latest_version_code", BuildConfig.VERSION_CODE))
+            .putString(KEY_RELEASE_NOTES, subObj.optString("release_notes", ""))
+            .putString(KEY_DOWNLOAD_URL, subObj.optString("download_url", "${getApiBaseUrl(context)}/download-app"))
             .apply()
     }
 

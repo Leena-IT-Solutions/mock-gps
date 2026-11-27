@@ -40,6 +40,7 @@ class MainActivity : AppCompatActivity(), PaymentResultWithDataListener {
     private val isRouteMode get() = (currentMode == MockLocationService.MODE_ROUTE)
     private var selectedDurationMinutes = 15
     private var activeRazorpayOrderId: String? = null
+    private var updatePromptShownInSession = false
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -318,7 +319,9 @@ class MainActivity : AppCompatActivity(), PaymentResultWithDataListener {
     }
 
     private fun refreshSubscriptionBar() {
-        updateSubscriptionUi(SubscriptionManager.getCachedSubscription(this))
+        val cached = SubscriptionManager.getCachedSubscription(this)
+        updateSubscriptionUi(cached)
+        checkAndShowAppUpdate(cached, showDialogIfNew = false)
         CoroutineScope(Dispatchers.Main).launch {
             val fresh = SubscriptionManager.refreshStatus(this@MainActivity)
             if (!SubscriptionManager.isLoggedIn(this@MainActivity)) {
@@ -328,11 +331,84 @@ class MainActivity : AppCompatActivity(), PaymentResultWithDataListener {
             }
             if (fresh != null) {
                 updateSubscriptionUi(fresh)
+                checkAndShowAppUpdate(fresh, showDialogIfNew = true)
                 if (!fresh.isActive && isMockRunning) {
                     stopMockService()
                     Toast.makeText(this@MainActivity, "Subscription expired. Mocking stopped.", Toast.LENGTH_LONG).show()
                 }
+            } else {
+                val versionInfo = SubscriptionManager.checkAppVersion(this@MainActivity)
+                if (versionInfo != null && versionInfo.isUpdateAvailable) {
+                    showAppUpdateBanner(
+                        versionInfo.latestVersionName,
+                        versionInfo.releaseNotes,
+                        versionInfo.downloadUrl,
+                        showDialog = !updatePromptShownInSession
+                    )
+                }
             }
+        }
+    }
+
+    private fun checkAndShowAppUpdate(sub: SubscriptionState, showDialogIfNew: Boolean) {
+        val hasUpdate = sub.latestVersionCode > BuildConfig.VERSION_CODE ||
+            (sub.latestVersionName.isNotBlank() && sub.latestVersionName != BuildConfig.VERSION_NAME && sub.latestVersionCode >= BuildConfig.VERSION_CODE)
+
+        if (hasUpdate) {
+            showAppUpdateBanner(
+                sub.latestVersionName,
+                sub.releaseNotes,
+                sub.downloadUrl,
+                showDialog = showDialogIfNew && !updatePromptShownInSession
+            )
+        } else {
+            binding.cardAppUpdateBanner.visibility = android.view.View.GONE
+        }
+    }
+
+    private fun showAppUpdateBanner(
+        latestVersionName: String,
+        releaseNotes: String,
+        downloadUrl: String,
+        showDialog: Boolean
+    ) {
+        binding.cardAppUpdateBanner.visibility = android.view.View.VISIBLE
+        binding.tvAppUpdateTitle.text = "🚀 New Update Available: v$latestVersionName"
+        binding.tvAppUpdateSubtitle.text = if (releaseNotes.isNotBlank()) {
+            releaseNotes
+        } else {
+            "Installed: v${BuildConfig.VERSION_NAME} • Tap Update App to install v$latestVersionName"
+        }
+        binding.btnUpdateAppNow.setOnClickListener {
+            openApkUpdateDownload(downloadUrl)
+        }
+
+        if (showDialog) {
+            updatePromptShownInSession = true
+            val notesText = if (releaseNotes.isNotBlank()) "\n\nWhat's New:\n$releaseNotes" else ""
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(
+                this,
+                com.google.android.material.R.style.ThemeOverlay_Material3_MaterialAlertDialog
+            )
+                .setTitle("🚀 Update LITS Mock GPS Pro (v$latestVersionName)")
+                .setMessage(
+                    "A newer version (v$latestVersionName) of LITS Mock GPS Pro is available! " +
+                        "You are currently on v${BuildConfig.VERSION_NAME}.$notesText"
+                )
+                .setPositiveButton("⬇ Update App Now") { _, _ ->
+                    openApkUpdateDownload(downloadUrl)
+                }
+                .setNegativeButton("Later", null)
+                .show()
+        }
+    }
+
+    private fun openApkUpdateDownload(downloadUrl: String) {
+        try {
+            Toast.makeText(this, "⬇ Downloading latest update APK...", Toast.LENGTH_LONG).show()
+            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(downloadUrl)))
+        } catch (e: Exception) {
+            Toast.makeText(this, "Please open $downloadUrl in your browser", Toast.LENGTH_LONG).show()
         }
     }
 
