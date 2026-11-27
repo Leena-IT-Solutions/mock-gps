@@ -24,6 +24,7 @@ import androidx.core.view.WindowInsetsCompat
 import com.lits.mocklocation.databinding.ActivityMainBinding
 import org.json.JSONArray
 import org.json.JSONObject
+import rikka.shizuku.Shizuku
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -33,6 +34,20 @@ class MainActivity : AppCompatActivity() {
     private var currentMode = MockLocationService.MODE_FIXED
     private val isRouteMode get() = (currentMode == MockLocationService.MODE_ROUTE)
     private var selectedDurationMinutes = 15
+    private var pendingDevOptionsTargetState: Int? = null
+
+    private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+        if (requestCode == 1001 && grantResult == PackageManager.PERMISSION_GRANTED) {
+            val target = pendingDevOptionsTargetState ?: if (isDeveloperOptionsEnabled()) 0 else 1
+            if (runShizukuGrantAndToggle(target)) {
+                runOnUiThread {
+                    checkMockLocationPermission()
+                    val label = if (target == 1) "ON" else "OFF"
+                    Toast.makeText(this, "✅ Developer Options turned $label in-app!", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -93,6 +108,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         askRequiredPermissions()
+        try {
+            Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
+        } catch (_: Exception) {}
         setupModeSwitching()
         setupListeners()
         updateUiState(false, MockLocationService.MODE_FIXED)
@@ -123,6 +141,13 @@ class MainActivity : AppCompatActivity() {
         try {
             unregisterReceiver(statusReceiver)
         } catch (_: Exception) {}
+    }
+
+    override fun onDestroy() {
+        try {
+            Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
+        } catch (_: Exception) {}
+        super.onDestroy()
     }
 
     private fun requestBatteryOptimizationExemption() {
@@ -218,9 +243,9 @@ class MainActivity : AppCompatActivity() {
             binding.tvDevOptionsTitle.text = "🛠️ Developer Options: ON"
             binding.tvDevOptionsTitle.setTextColor(Color.parseColor("#34D399"))
             binding.tvDevOptionsSubtitle.text = if (isMockAllowed) {
-                "Mock GPS selected • Tap to turn OFF Developer Options"
+                "Mock GPS Ready • Tap TURN OFF to hide Dev Options"
             } else {
-                "Tap 'Open Developer Options' below to select Mock GPS"
+                "Select 'Mock GPS' as Mock Location App in Developer Options"
             }
 
             binding.btnToggleDevOptions.text = "TURN OFF"
@@ -232,13 +257,17 @@ class MainActivity : AppCompatActivity() {
 
             binding.tvDevOptionsTitle.text = "🛠️ Developer Options: OFF"
             binding.tvDevOptionsTitle.setTextColor(Color.parseColor("#F87171"))
-            binding.tvDevOptionsSubtitle.text = "Turn ON Developer Options to use Mock GPS"
+            binding.tvDevOptionsSubtitle.text = if (isMockAllowed) {
+                "✅ Hidden from other apps • Mock GPS still active!"
+            } else {
+                "Tap TURN ON to enable Developer Options in-app"
+            }
 
             binding.btnToggleDevOptions.text = "TURN ON"
             binding.btnToggleDevOptions.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#10B981"))
         }
 
-        binding.cardWarning.visibility = if (isDevEnabled && isMockAllowed) android.view.View.GONE else android.view.View.VISIBLE
+        binding.cardWarning.visibility = if (isMockAllowed) android.view.View.GONE else android.view.View.VISIBLE
     }
 
     private fun isDeveloperOptionsEnabled(): Boolean {
@@ -252,41 +281,143 @@ class MainActivity : AppCompatActivity() {
     private fun toggleDeveloperOptions() {
         val currentlyEnabled = isDeveloperOptionsEnabled()
         val targetState = if (currentlyEnabled) 0 else 1
+        pendingDevOptionsTargetState = targetState
+        val stateLabel = if (targetState == 1) "ON" else "OFF"
 
-        // 1. Try direct toggle if WRITE_SECURE_SETTINGS is granted
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED) {
-            try {
-                Settings.Global.putInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, targetState)
-                checkMockLocationPermission()
-                val stateLabel = if (targetState == 1) "ON" else "OFF"
-                Toast.makeText(this, "Developer Options turned $stateLabel", Toast.LENGTH_SHORT).show()
-                return
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
+        // 1. Try direct in-app Settings.Global write (works immediately once WRITE_SECURE_SETTINGS is granted)
+        if (tryWriteDeveloperOptionsDirect(targetState)) {
+            checkMockLocationPermission()
+            Toast.makeText(this, "✅ Developer Options turned $stateLabel", Toast.LENGTH_SHORT).show()
+            return
         }
 
-        // 2. Fallback: Open the system Developer Options screen so the user can toggle the master switch ON/OFF
-        openDeveloperOptionsScreen(currentlyEnabled)
+        // 2. Try Root shell (su) to auto-grant WRITE_SECURE_SETTINGS and toggle in-app
+        if (tryRootGrantAndToggle(targetState)) {
+            checkMockLocationPermission()
+            Toast.makeText(this, "✅ Developer Options turned $stateLabel (Root)", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        // 3. Try Shizuku in-app auto-grant (works on non-rooted phones via Wireless Debugging)
+        try {
+            if (Shizuku.pingBinder()) {
+                if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                    if (runShizukuGrantAndToggle(targetState)) {
+                        checkMockLocationPermission()
+                        Toast.makeText(this, "✅ Developer Options turned $stateLabel (Shizuku)", Toast.LENGTH_SHORT).show()
+                        return
+                    }
+                } else {
+                    Shizuku.requestPermission(1001)
+                    Toast.makeText(this, "Please allow Shizuku prompt to toggle Developer Options in-app", Toast.LENGTH_LONG).show()
+                    return
+                }
+            }
+        } catch (_: Exception) {}
+
+        // 4. Do NOT navigate away to Settings — show in-app setup dialog for 1-click toggle permission
+        showDirectToggleSetupDialog(targetState)
     }
 
-    private fun openDeveloperOptionsScreen(isCurrentlyEnabled: Boolean = isDeveloperOptionsEnabled()) {
-        try {
-            val intent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
-            startActivity(intent)
-            if (isCurrentlyEnabled) {
-                Toast.makeText(this, "Toggle the 'Use developer options' switch at the top to turn OFF", Toast.LENGTH_LONG).show()
-            } else {
-                Toast.makeText(this, "Toggle the 'Use developer options' switch at the top to turn ON", Toast.LENGTH_LONG).show()
-            }
-        } catch (e: Exception) {
+    private fun tryWriteDeveloperOptionsDirect(targetState: Int): Boolean {
+        return try {
+            val wroteGlobal = Settings.Global.putInt(
+                contentResolver,
+                Settings.Global.DEVELOPMENT_SETTINGS_ENABLED,
+                targetState
+            )
             try {
-                startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
-                Toast.makeText(this, "Tap 'Build number' 7 times in About Phone to enable Developer Options", Toast.LENGTH_LONG).show()
-            } catch (e2: Exception) {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
+                Settings.Secure.putInt(
+                    contentResolver,
+                    Settings.Global.DEVELOPMENT_SETTINGS_ENABLED,
+                    targetState
+                )
+            } catch (_: Exception) {}
+            if (targetState == 0) {
+                try {
+                    Settings.Global.putInt(contentResolver, Settings.Global.ADB_ENABLED, 0)
+                } catch (_: Exception) {}
             }
+            wroteGlobal && isDeveloperOptionsEnabled() == (targetState == 1)
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Exception) {
+            false
         }
+    }
+
+    private fun tryRootGrantAndToggle(targetState: Int): Boolean {
+        return try {
+            val cmd = "pm grant $packageName android.permission.WRITE_SECURE_SETTINGS; " +
+                    "appops set $packageName MOCK_LOCATION allow; " +
+                    "settings put global development_settings_enabled $targetState"
+            val process = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
+            val exitCode = process.waitFor()
+            if (exitCode == 0) {
+                tryWriteDeveloperOptionsDirect(targetState) || isDeveloperOptionsEnabled() == (targetState == 1)
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun runShizukuGrantAndToggle(targetState: Int): Boolean {
+        return try {
+            val cmd = "pm grant $packageName android.permission.WRITE_SECURE_SETTINGS && " +
+                    "appops set $packageName MOCK_LOCATION allow && " +
+                    "settings put global development_settings_enabled $targetState"
+            val newProcessMethod = Shizuku::class.java.getDeclaredMethod(
+                "newProcess",
+                Array<String>::class.java,
+                Array<String>::class.java,
+                String::class.java
+            )
+            newProcessMethod.isAccessible = true
+            val process = newProcessMethod.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
+            process.waitFor()
+            tryWriteDeveloperOptionsDirect(targetState) || isDeveloperOptionsEnabled() == (targetState == 1)
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    private fun showDirectToggleSetupDialog(targetState: Int) {
+        val adbCommand = "adb shell pm grant $packageName android.permission.WRITE_SECURE_SETTINGS"
+        val message = "Android restricts changing Developer Options from inside an app unless a one-time permission is granted.\n\n" +
+                "Unlock 1-Click In-App Toggle using ANY ONE of these:\n\n" +
+                "1️⃣ Via PC / Mac (One-Time ADB Command):\n" +
+                "$adbCommand\n\n" +
+                "2️⃣ Via Phone (No PC - Shizuku App):\n" +
+                "Start the free 'Shizuku' app using Wireless Debugging, then tap TURN ON / TURN OFF here — Mock GPS will auto-grant the permission permanently!\n\n" +
+                "3️⃣ Rooted Phone:\n" +
+                "Grant Superuser access when prompted."
+
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(
+            this,
+            com.google.android.material.R.style.ThemeOverlay_Material3_MaterialAlertDialog
+        )
+            .setTitle("Enable In-App Developer Toggle")
+            .setMessage(message)
+            .setPositiveButton("📋 Copy ADB Command") { _, _ ->
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                val clip = android.content.ClipData.newPlainText("ADB Command", adbCommand)
+                clipboard.setPrimaryClip(clip)
+                Toast.makeText(this, "ADB command copied to clipboard!", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("🔄 Retry Now") { _, _ ->
+                if (tryWriteDeveloperOptionsDirect(targetState)) {
+                    checkMockLocationPermission()
+                    val stateLabel = if (targetState == 1) "ON" else "OFF"
+                    Toast.makeText(this, "✅ Developer Options turned $stateLabel", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "Permission not granted yet. Run the ADB command or start Shizuku.", Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun isMockLocationAllowed(): Boolean {
@@ -400,7 +531,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnOpenDevSettings.setOnClickListener {
-            openDeveloperOptionsScreen()
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+            } catch (e: Exception) {
+                Toast.makeText(this, "Please open Settings -> Developer options manually", Toast.LENGTH_LONG).show()
+            }
         }
 
         binding.btnStartMock.setOnClickListener {
