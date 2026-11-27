@@ -228,20 +228,44 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Select 'Mock GPS' as your Mock Location App in Developer Options."
+                android:text="Tap 'Auto-Set via ADB Engine' to add Mock GPS automatically, or select it in Developer Options."
                 android:textColor="#FECACA"
                 android:textSize="11sp" />
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnOpenDevSettings"
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="Open Developer Options"
-                android:textColor="@color/white"
-                android:textSize="11sp"
-                app:backgroundTint="#DC2626"
-                app:cornerRadius="6dp" />
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAutoSetMockApp"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="⚡ Auto-Set via ADB Engine"
+                    android:textColor="@color/white"
+                    android:textSize="10sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="#10B981"
+                    app:cornerRadius="6dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnOpenDevSettings"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="4dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="Developer Options"
+                    android:textColor="@color/white"
+                    android:textSize="10sp"
+                    app:backgroundTint="#DC2626"
+                    app:cornerRadius="6dp" />
+            </LinearLayout>
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 

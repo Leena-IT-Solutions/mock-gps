@@ -386,6 +386,26 @@ class MainActivity : AppCompatActivity() {
             toggleDeveloperOptions()
         }
 
+        binding.btnAutoSetMockApp.setOnClickListener {
+            binding.btnAutoSetMockApp.isEnabled = false
+            binding.btnAutoSetMockApp.text = "⏳ Setting via ADB Engine..."
+            CoroutineScope(Dispatchers.Main).launch {
+                val allowed = LocalAdbEngine.autoSetMockLocationApp(this@MainActivity)
+                binding.btnAutoSetMockApp.isEnabled = true
+                binding.btnAutoSetMockApp.text = "⚡ Auto-Set via ADB Engine"
+                checkMockLocationPermission()
+                if (allowed) {
+                    Toast.makeText(this@MainActivity, "✅ Mock GPS added as Mock Location App!", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Enable Wireless/USB Debugging in Developer Options or select 'Mock GPS' in 'Select mock location app'",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+
         binding.btnOpenDevSettings.setOnClickListener {
             try {
                 startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
@@ -583,12 +603,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startFixedMockService() {
-        LocalAdbEngine.ensureMockLocationAppSelected(this)
         if (!isMockLocationAllowed()) {
-            Toast.makeText(this, "Select 'Mock GPS' in 'Select mock location app' once!", Toast.LENGTH_LONG).show()
-            try {
-                startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
-            } catch (_: Exception) {}
+            CoroutineScope(Dispatchers.Main).launch {
+                val autoSet = LocalAdbEngine.autoSetMockLocationApp(this@MainActivity)
+                checkMockLocationPermission()
+                if (autoSet) {
+                    startFixedMockService()
+                } else {
+                    Toast.makeText(this@MainActivity, "Select 'Mock GPS' in 'Select mock location app' once!", Toast.LENGTH_LONG).show()
+                    try {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+                    } catch (_: Exception) {}
+                }
+            }
             return
         }
 
@@ -615,12 +642,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startRouteMockService() {
-        LocalAdbEngine.ensureMockLocationAppSelected(this)
         if (!isMockLocationAllowed()) {
-            Toast.makeText(this, "Select 'Mock GPS' in 'Select mock location app' once!", Toast.LENGTH_LONG).show()
-            try {
-                startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
-            } catch (_: Exception) {}
+            CoroutineScope(Dispatchers.Main).launch {
+                val autoSet = LocalAdbEngine.autoSetMockLocationApp(this@MainActivity)
+                checkMockLocationPermission()
+                if (autoSet) {
+                    startRouteMockService()
+                } else {
+                    Toast.makeText(this@MainActivity, "Select 'Mock GPS' in 'Select mock location app' once!", Toast.LENGTH_LONG).show()
+                    try {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+                    } catch (_: Exception) {}
+                }
+            }
             return
         }
 
@@ -645,12 +679,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startRandomMockService() {
-        LocalAdbEngine.ensureMockLocationAppSelected(this)
         if (!isMockLocationAllowed()) {
-            Toast.makeText(this, "Select 'Mock GPS' in 'Select mock location app' once!", Toast.LENGTH_LONG).show()
-            try {
-                startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
-            } catch (_: Exception) {}
+            CoroutineScope(Dispatchers.Main).launch {
+                val autoSet = LocalAdbEngine.autoSetMockLocationApp(this@MainActivity)
+                checkMockLocationPermission()
+                if (autoSet) {
+                    startRandomMockService()
+                } else {
+                    Toast.makeText(this@MainActivity, "Select 'Mock GPS' in 'Select mock location app' once!", Toast.LENGTH_LONG).show()
+                    try {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+                    } catch (_: Exception) {}
+                }
+            }
             return
         }
 
