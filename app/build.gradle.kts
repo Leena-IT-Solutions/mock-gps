@@ -21,10 +21,10 @@ android {
         applicationId = "com.lits.mocklocation"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.3.1"
         buildConfigField("String", "MAPS_API_KEY", "\"$mapsApiKey\"")
-        buildConfigField("String", "DEFAULT_API_BASE_URL", "\"http://192.168.1.2:8000\"")
+        buildConfigField("String", "DEFAULT_API_BASE_URL", "\"https://mock-gps.infoleena.com\"")
     }
 
     buildTypes {

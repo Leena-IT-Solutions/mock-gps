@@ -58,9 +58,9 @@ object SubscriptionManager {
 
     fun getApiBaseUrl(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY_API_BASE_URL, BuildConfig.DEFAULT_API_BASE_URL)
+        val raw = prefs.getString(KEY_API_BASE_URL, null)
             ?.trim()
-            ?.takeIf { it.isNotEmpty() }
+            ?.takeIf { it.isNotEmpty() && !it.contains("192.168.") }
             ?: BuildConfig.DEFAULT_API_BASE_URL
         return raw.trimEnd('/')
     }
