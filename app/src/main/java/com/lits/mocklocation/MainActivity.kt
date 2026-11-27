@@ -207,8 +207,86 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun checkMockLocationPermission() {
+        val isDevEnabled = isDeveloperOptionsEnabled()
         val isMockAllowed = isMockLocationAllowed()
-        binding.cardWarning.visibility = if (isMockAllowed) android.view.View.GONE else android.view.View.VISIBLE
+
+        if (isDevEnabled) {
+            binding.btnDevOptionsHeader.text = "🛠️ DEV ON"
+            binding.btnDevOptionsHeader.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#065F46"))
+            binding.btnDevOptionsHeader.setTextColor(Color.parseColor("#34D399"))
+
+            binding.tvDevOptionsTitle.text = "🛠️ Developer Options: ON"
+            binding.tvDevOptionsTitle.setTextColor(Color.parseColor("#34D399"))
+            binding.tvDevOptionsSubtitle.text = if (isMockAllowed) {
+                "Mock GPS selected • Tap to turn OFF Developer Options"
+            } else {
+                "Tap 'Open Developer Options' below to select Mock GPS"
+            }
+
+            binding.btnToggleDevOptions.text = "TURN OFF"
+            binding.btnToggleDevOptions.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#EF4444"))
+        } else {
+            binding.btnDevOptionsHeader.text = "🛠️ DEV OFF"
+            binding.btnDevOptionsHeader.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#7F1D1D"))
+            binding.btnDevOptionsHeader.setTextColor(Color.parseColor("#FCA5A5"))
+
+            binding.tvDevOptionsTitle.text = "🛠️ Developer Options: OFF"
+            binding.tvDevOptionsTitle.setTextColor(Color.parseColor("#F87171"))
+            binding.tvDevOptionsSubtitle.text = "Turn ON Developer Options to use Mock GPS"
+
+            binding.btnToggleDevOptions.text = "TURN ON"
+            binding.btnToggleDevOptions.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#10B981"))
+        }
+
+        binding.cardWarning.visibility = if (isDevEnabled && isMockAllowed) android.view.View.GONE else android.view.View.VISIBLE
+    }
+
+    private fun isDeveloperOptionsEnabled(): Boolean {
+        return try {
+            Settings.Global.getInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun toggleDeveloperOptions() {
+        val currentlyEnabled = isDeveloperOptionsEnabled()
+        val targetState = if (currentlyEnabled) 0 else 1
+
+        // 1. Try direct toggle if WRITE_SECURE_SETTINGS is granted
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED) {
+            try {
+                Settings.Global.putInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, targetState)
+                checkMockLocationPermission()
+                val stateLabel = if (targetState == 1) "ON" else "OFF"
+                Toast.makeText(this, "Developer Options turned $stateLabel", Toast.LENGTH_SHORT).show()
+                return
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+
+        // 2. Fallback: Open the system Developer Options screen so the user can toggle the master switch ON/OFF
+        openDeveloperOptionsScreen(currentlyEnabled)
+    }
+
+    private fun openDeveloperOptionsScreen(isCurrentlyEnabled: Boolean = isDeveloperOptionsEnabled()) {
+        try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+            startActivity(intent)
+            if (isCurrentlyEnabled) {
+                Toast.makeText(this, "Toggle the 'Use developer options' switch at the top to turn OFF", Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(this, "Toggle the 'Use developer options' switch at the top to turn ON", Toast.LENGTH_LONG).show()
+            }
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
+                Toast.makeText(this, "Tap 'Build number' 7 times in About Phone to enable Developer Options", Toast.LENGTH_LONG).show()
+            } catch (e2: Exception) {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            }
+        }
     }
 
     private fun isMockLocationAllowed(): Boolean {
@@ -313,12 +391,16 @@ class MainActivity : AppCompatActivity() {
             requestBatteryOptimizationExemption()
         }
 
+        binding.btnDevOptionsHeader.setOnClickListener {
+            toggleDeveloperOptions()
+        }
+
+        binding.btnToggleDevOptions.setOnClickListener {
+            toggleDeveloperOptions()
+        }
+
         binding.btnOpenDevSettings.setOnClickListener {
-            try {
-                startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
-            } catch (e: Exception) {
-                Toast.makeText(this, "Please open Settings -> Developer options manually", Toast.LENGTH_LONG).show()
-            }
+            openDeveloperOptionsScreen()
         }
 
         binding.btnStartMock.setOnClickListener {
