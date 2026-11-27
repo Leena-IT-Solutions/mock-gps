@@ -266,10 +266,32 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnToggleDevOptions.isEnabled = false
         CoroutineScope(Dispatchers.Main).launch {
-            LocalAdbEngine.toggleDeveloperOptionsInApp(this@MainActivity, targetState)
+            val changedInOs = LocalAdbEngine.toggleDeveloperOptionsInApp(this@MainActivity, targetState)
             binding.btnToggleDevOptions.isEnabled = true
             checkMockLocationPermission()
-            Toast.makeText(this@MainActivity, "✅ Developer Options turned $stateLabel", Toast.LENGTH_SHORT).show()
+
+            if (changedInOs) {
+                Toast.makeText(this@MainActivity, "✅ System Developer Options turned $stateLabel!", Toast.LENGTH_SHORT).show()
+            } else {
+                // Android OS blocked writing Settings.Global.DEVELOPMENT_SETTINGS_ENABLED because WRITE_SECURE_SETTINGS is not granted
+                val msg = if (targetState == 1) {
+                    "Android blocks apps from turning ON Developer Options without WRITE_SECURE_SETTINGS. Tap 'Build number' 7 times or enable it in Settings."
+                } else {
+                    "Android blocks apps from turning OFF Developer Options without WRITE_SECURE_SETTINGS."
+                }
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                try {
+                    if (currentlyEnabled) {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+                    } else {
+                        startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
+                    }
+                } catch (_: Exception) {
+                    try {
+                        startActivity(Intent(Settings.ACTION_SETTINGS))
+                    } catch (_: Exception) {}
+                }
+            }
         }
     }
 

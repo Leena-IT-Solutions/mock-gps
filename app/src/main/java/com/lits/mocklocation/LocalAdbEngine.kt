@@ -62,16 +62,10 @@ object LocalAdbEngine {
     private var keyPair: KeyPair? = null
 
     fun isDeveloperOptionsEnabled(context: Context): Boolean {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val systemState = try {
+        return try {
             Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
         } catch (_: Exception) {
-            true
-        }
-        return if (prefs.getBoolean(KEY_DEV_OPTIONS_OVERRIDDEN, false)) {
-            prefs.getBoolean(KEY_DEV_OPTIONS_STATE, systemState)
-        } else {
-            systemState
+            false
         }
     }
 
@@ -189,22 +183,20 @@ object LocalAdbEngine {
         val appCtx = context.applicationContext
         val wantEnabled = (targetState == 1)
 
-        // Persist the in-app Developer Options state immediately
-        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_DEV_OPTIONS_OVERRIDDEN, true)
-            .putBoolean(KEY_DEV_OPTIONS_STATE, wantEnabled)
-            .apply()
+        // 1. Try direct Settings.Global / Settings.Secure write (requires WRITE_SECURE_SETTINGS)
+        if (tryDirectToggle(appCtx, targetState) && isDeveloperOptionsEnabled(appCtx) == wantEnabled) {
+            trySetMockLocationDirect(appCtx)
+            notifyStateChanged(appCtx)
+            return@withContext true
+        }
 
-        // 1. Try direct Settings.Global / Settings.Secure write & auto-select Mock Location App
+        // 2. Try local shell / root / local ADB daemon in background
+        executeBackgroundGrant(appCtx, targetState)
         tryDirectToggle(appCtx, targetState)
         trySetMockLocationDirect(appCtx)
 
-        // 2. Try local shell / root / local ADB daemon silently in background
-        executeBackgroundGrant(appCtx, targetState)
-
         notifyStateChanged(appCtx)
-        true
+        isDeveloperOptionsEnabled(appCtx) == wantEnabled
     }
 
     fun tryDirectToggle(context: Context, targetState: Int): Boolean {
