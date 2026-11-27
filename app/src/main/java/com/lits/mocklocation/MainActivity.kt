@@ -22,6 +22,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.lits.mocklocation.databinding.ActivityMainBinding
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import rikka.shizuku.Shizuku
@@ -80,6 +84,9 @@ class MainActivity : AppCompatActivity() {
 
                     updateRandomCityProgress(cityName, countryName, flag, lat, lng, cityIdx, totalCities, remainingSecs, changed)
                 }
+                LocalAdbEngine.ACTION_ADB_STATE_CHANGED -> {
+                    checkMockLocationPermission()
+                }
             }
         }
     }
@@ -108,6 +115,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         askRequiredPermissions()
+        LocalAdbEngine.startDiscovery(this, showPairingNotification = false)
         try {
             Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         } catch (_: Exception) {}
@@ -127,6 +135,7 @@ class MainActivity : AppCompatActivity() {
             addAction(MockLocationService.ACTION_STATUS_CHANGED)
             addAction(MockLocationService.ACTION_ROUTE_PROGRESS)
             addAction(MockLocationService.ACTION_RANDOM_UPDATE)
+            addAction(LocalAdbEngine.ACTION_ADB_STATE_CHANGED)
         }
         ContextCompat.registerReceiver(
             this,
@@ -284,39 +293,52 @@ class MainActivity : AppCompatActivity() {
         pendingDevOptionsTargetState = targetState
         val stateLabel = if (targetState == 1) "ON" else "OFF"
 
-        // 1. Try direct in-app Settings.Global write (works immediately once WRITE_SECURE_SETTINGS is granted)
+        // 1. Try direct in-app Settings.Global write
         if (tryWriteDeveloperOptionsDirect(targetState)) {
             checkMockLocationPermission()
             Toast.makeText(this, "✅ Developer Options turned $stateLabel", Toast.LENGTH_SHORT).show()
             return
         }
 
-        // 2. Try Root shell (su) to auto-grant WRITE_SECURE_SETTINGS and toggle in-app
+        // 2. Try Root shell (su) if available
         if (tryRootGrantAndToggle(targetState)) {
             checkMockLocationPermission()
-            Toast.makeText(this, "✅ Developer Options turned $stateLabel (Root)", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "✅ Developer Options turned $stateLabel", Toast.LENGTH_SHORT).show()
             return
         }
 
-        // 3. Try Shizuku in-app auto-grant (works on non-rooted phones via Wireless Debugging)
+        // 3. Try Shizuku if running
         try {
             if (Shizuku.pingBinder()) {
                 if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
                     if (runShizukuGrantAndToggle(targetState)) {
                         checkMockLocationPermission()
-                        Toast.makeText(this, "✅ Developer Options turned $stateLabel (Shizuku)", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "✅ Developer Options turned $stateLabel", Toast.LENGTH_SHORT).show()
                         return
                     }
                 } else {
                     Shizuku.requestPermission(1001)
-                    Toast.makeText(this, "Please allow Shizuku prompt to toggle Developer Options in-app", Toast.LENGTH_LONG).show()
                     return
                 }
             }
         } catch (_: Exception) {}
 
-        // 4. Do NOT navigate away to Settings — show in-app setup dialog for 1-click toggle permission
-        showDirectToggleSetupDialog(targetState)
+        // 4. Built-in LocalAdbEngine (Shizuku's internal ADB client built directly into this app!)
+        binding.btnToggleDevOptions.isEnabled = false
+        binding.btnToggleDevOptions.text = "WAIT..."
+        CoroutineScope(Dispatchers.Main).launch {
+            val handledByBuiltInAdb = LocalAdbEngine.executeSelfGrantAndToggle(this@MainActivity, targetState)
+            binding.btnToggleDevOptions.isEnabled = true
+            checkMockLocationPermission()
+
+            if (handledByBuiltInAdb || isDeveloperOptionsEnabled() == (targetState == 1)) {
+                Toast.makeText(this@MainActivity, "✅ Developer Options turned $stateLabel in-app!", Toast.LENGTH_SHORT).show()
+            } else {
+                // Start built-in notification pairing service & show built-in pairing dialog
+                LocalAdbEngine.startDiscovery(this@MainActivity, showPairingNotification = true)
+                showBuiltInWirelessPairingDialog(targetState)
+            }
+        }
     }
 
     private fun tryWriteDeveloperOptionsDirect(targetState: Int): Boolean {
@@ -384,36 +406,75 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showDirectToggleSetupDialog(targetState: Int) {
-        val adbCommand = "adb shell pm grant $packageName android.permission.WRITE_SECURE_SETTINGS"
-        val message = "Android restricts changing Developer Options from inside an app unless a one-time permission is granted.\n\n" +
-                "Unlock 1-Click In-App Toggle using ANY ONE of these:\n\n" +
-                "1️⃣ Via PC / Mac (One-Time ADB Command):\n" +
-                "$adbCommand\n\n" +
-                "2️⃣ Via Phone (No PC - Shizuku App):\n" +
-                "Start the free 'Shizuku' app using Wireless Debugging, then tap TURN ON / TURN OFF here — Mock GPS will auto-grant the permission permanently!\n\n" +
-                "3️⃣ Rooted Phone:\n" +
-                "Grant Superuser access when prompted."
+    private fun showBuiltInWirelessPairingDialog(targetState: Int) {
+        val container = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+        }
+
+        val portInfo = if (LocalAdbEngine.discoveredPairingPort > 0) {
+            "✅ Auto-detected Pairing Port: ${LocalAdbEngine.discoveredPairingPort}"
+        } else {
+            "🔔 Notification active! Enter the 6-digit Wireless Debugging pairing code directly in the notification banner (just like Shizuku) or below:"
+        }
+
+        val tvHint = android.widget.TextView(this).apply {
+            text = "$portInfo\n\nOnce paired, Mock GPS runs all required ADB grant commands automatically inside the app."
+            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 12f
+        }
+        container.addView(tvHint)
+
+        val etCode = android.widget.EditText(this).apply {
+            hint = "6-Digit Pairing Code (e.g. 123456)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#64748B"))
+        }
+        container.addView(etCode)
+
+        val etPort = android.widget.EditText(this).apply {
+            hint = "Pairing Port (Auto-detected if left blank)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            if (LocalAdbEngine.discoveredPairingPort > 0) {
+                setText(LocalAdbEngine.discoveredPairingPort.toString())
+            }
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#64748B"))
+        }
+        container.addView(etPort)
 
         com.google.android.material.dialog.MaterialAlertDialogBuilder(
             this,
             com.google.android.material.R.style.ThemeOverlay_Material3_MaterialAlertDialog
         )
-            .setTitle("Enable In-App Developer Toggle")
-            .setMessage(message)
-            .setPositiveButton("📋 Copy ADB Command") { _, _ ->
-                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                val clip = android.content.ClipData.newPlainText("ADB Command", adbCommand)
-                clipboard.setPrimaryClip(clip)
-                Toast.makeText(this, "ADB command copied to clipboard!", Toast.LENGTH_SHORT).show()
-            }
-            .setNeutralButton("🔄 Retry Now") { _, _ ->
-                if (tryWriteDeveloperOptionsDirect(targetState)) {
+            .setTitle("🔑 Built-In ADB Self-Granter")
+            .setView(container)
+            .setPositiveButton("Pair & Auto-Grant") { _, _ ->
+                val code = etCode.text.toString().trim()
+                val port = etPort.text.toString().trim().toIntOrNull()
+                if (code.isEmpty()) {
+                    Toast.makeText(this, "Enter the 6-digit pairing code here or in the notification", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                Toast.makeText(this, "⏳ Pairing and executing commands in-app...", Toast.LENGTH_SHORT).show()
+                CoroutineScope(Dispatchers.Main).launch {
+                    val (_, msg) = LocalAdbEngine.pairAndExecute(this@MainActivity, code, port, targetState)
                     checkMockLocationPermission()
-                    val stateLabel = if (targetState == 1) "ON" else "OFF"
-                    Toast.makeText(this, "✅ Developer Options turned $stateLabel", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this, "Permission not granted yet. Run the ADB command or start Shizuku.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNeutralButton("Retry Auto-Connect") { _, _ ->
+                CoroutineScope(Dispatchers.Main).launch {
+                    val ok = LocalAdbEngine.executeSelfGrantAndToggle(this@MainActivity, targetState)
+                    checkMockLocationPermission()
+                    if (ok) {
+                        val stateLabel = if (targetState == 1) "ON" else "OFF"
+                        Toast.makeText(this@MainActivity, "✅ Developer Options turned $stateLabel!", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this@MainActivity, "Local ADB not authorized yet. Pair using the notification banner or 6-digit code.", Toast.LENGTH_LONG).show()
+                    }
                 }
             }
             .setNegativeButton("Close", null)

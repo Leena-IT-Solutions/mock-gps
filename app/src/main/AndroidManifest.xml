@@ -51,6 +51,15 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".AdbPairingReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.lits.mocklocation.ACTION_PAIR_INPUT" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
