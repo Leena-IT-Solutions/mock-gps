@@ -56,6 +56,7 @@ data class MobileLookupResult(
     val userName: String = "",
     val normalizedMobile: String = "",
     val trialDays: Int = 3,
+    val otpSent: Boolean = false,
     val message: String = ""
 )
 
@@ -179,6 +180,7 @@ object SubscriptionManager {
                         userName = root.optString("user_name", ""),
                         normalizedMobile = root.optString("mobile", mobileOrIdentifier.trim()),
                         trialDays = root.optInt("trial_days", 3),
+                        otpSent = root.optBoolean("otp_sent", false),
                         message = root.optString("message", "")
                     )
                 } else {
@@ -211,18 +213,61 @@ object SubscriptionManager {
             handleAuthResponse(context, code, body)
         }
 
+    suspend fun sendWhatsAppOtp(
+        context: Context,
+        mobile: String,
+        purpose: String = "verification"
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("mobile", mobile.trim())
+            put("purpose", purpose)
+        }
+        val (code, body) = executeJsonRequest(context, "/api/send-otp", "POST", payload, authenticated = false)
+        if (body == null) {
+            return@withContext Pair(false, "Cannot reach server at ${getApiBaseUrl(context)}.")
+        }
+        return@withContext try {
+            val root = JSONObject(body)
+            val ok = code in 200..299 && root.optBoolean("status", false)
+            Pair(ok, root.optString("message", if (ok) "WhatsApp OTP sent!" else "Failed to send OTP"))
+        } catch (e: Exception) {
+            Pair(false, "Error parsing OTP response: ${e.message}")
+        }
+    }
+
+    suspend fun resetPasswordWithOtp(
+        context: Context,
+        mobile: String,
+        otp: String,
+        newPassword: String
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("mobile", mobile.trim())
+            put("otp", otp.trim())
+            put("password", newPassword)
+            put("device_id", getDeviceId(context))
+            put("device_model", getDeviceModel())
+            put("android_version", Build.VERSION.RELEASE ?: "")
+            put("app_version", BuildConfig.VERSION_NAME)
+        }
+        val (code, body) = executeJsonRequest(context, "/api/reset-password-otp", "POST", payload, authenticated = false)
+        handleAuthResponse(context, code, body)
+    }
+
     suspend fun register(
         context: Context,
         name: String,
         email: String,
         mobile: String,
-        password: String
+        password: String,
+        otp: String
     ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         val payload = JSONObject().apply {
             put("name", name)
             put("email", email)
             put("mobile", mobile)
             put("password", password)
+            put("otp", otp.trim())
             put("device_id", getDeviceId(context))
             put("device_model", getDeviceModel())
             put("android_version", Build.VERSION.RELEASE ?: "")

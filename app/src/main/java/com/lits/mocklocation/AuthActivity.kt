@@ -21,11 +21,13 @@ class AuthActivity : AppCompatActivity() {
     private enum class AuthStep {
         STEP_1_ENTER_MOBILE,
         STEP_2_EXISTING_USER_LOGIN,
-        STEP_2_NEW_USER_REGISTER
+        STEP_2_NEW_USER_REGISTER,
+        STEP_2_FORGOT_PASSWORD_OTP
     }
 
     private var currentStep = AuthStep.STEP_1_ENTER_MOBILE
     private var verifiedMobileNumber = ""
+    private var existingUserName = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,6 +48,19 @@ class AuthActivity : AppCompatActivity() {
             resetToStep1()
         }
 
+        binding.btnForgotPassword.setOnClickListener {
+            if (currentStep == AuthStep.STEP_2_EXISTING_USER_LOGIN) {
+                triggerForgotPasswordOtpFlow()
+            } else if (currentStep == AuthStep.STEP_2_FORGOT_PASSWORD_OTP) {
+                showStep2ExistingUser(verifiedMobileNumber, existingUserName)
+            }
+        }
+
+        binding.btnResendOtp.setOnClickListener {
+            val purpose = if (currentStep == AuthStep.STEP_2_FORGOT_PASSWORD_OTP) "reset_password" else "registration"
+            requestResendWhatsAppOtp(purpose)
+        }
+
         binding.btnSubmitAuth.setOnClickListener {
             handlePrimaryButtonClick()
         }
@@ -57,8 +72,10 @@ class AuthActivity : AppCompatActivity() {
         currentStep = AuthStep.STEP_1_ENTER_MOBILE
         binding.tvAuthError.visibility = View.GONE
         binding.btnChangeMobile.visibility = View.GONE
+        binding.layoutOtpRow.visibility = View.GONE
+        binding.layoutForgotPasswordRow.visibility = View.GONE
 
-        binding.tvStepStatusBanner.text = "📱 Step 1: Enter your Mobile Number"
+        binding.tvStepStatusBanner.text = "📱 Step 1: Enter your WhatsApp Mobile Number"
         binding.tvStepStatusBanner.setTextColor(Color.parseColor("#38BDF8"))
 
         binding.etMobile.isEnabled = true
@@ -66,6 +83,7 @@ class AuthActivity : AppCompatActivity() {
         binding.tilIdentifier.visibility = View.GONE
         binding.tilPassword.visibility = View.GONE
         binding.etPassword.setText("")
+        binding.etOtp.setText("")
 
         binding.btnSubmitAuth.text = "CONTINUE →"
         binding.btnSubmitAuth.backgroundTintList =
@@ -76,8 +94,10 @@ class AuthActivity : AppCompatActivity() {
     private fun showStep2ExistingUser(mobile: String, userName: String) {
         currentStep = AuthStep.STEP_2_EXISTING_USER_LOGIN
         verifiedMobileNumber = mobile
+        existingUserName = userName
         binding.tvAuthError.visibility = View.GONE
         binding.btnChangeMobile.visibility = View.VISIBLE
+        binding.layoutOtpRow.visibility = View.GONE
 
         val greetingName = userName.takeIf { it.isNotBlank() } ?: mobile
         binding.tvStepStatusBanner.text = "👋 Welcome back, $greetingName!\nEnter your password to login:"
@@ -92,20 +112,28 @@ class AuthActivity : AppCompatActivity() {
         binding.tilPassword.visibility = View.VISIBLE
         binding.etPassword.requestFocus()
 
+        binding.layoutForgotPasswordRow.visibility = View.VISIBLE
+        binding.btnForgotPassword.text = "💬 Forgot Password? Reset via WhatsApp OTP"
+
         binding.btnSubmitAuth.text = "LOGIN TO MOCK GPS"
         binding.btnSubmitAuth.backgroundTintList =
             android.content.res.ColorStateList.valueOf(Color.parseColor("#4F46E5"))
     }
 
-    private fun showStep2NewUser(mobile: String, trialDays: Int) {
+    private fun showStep2NewUser(mobile: String, trialDays: Int, otpSent: Boolean) {
         currentStep = AuthStep.STEP_2_NEW_USER_REGISTER
         verifiedMobileNumber = mobile
         binding.tvAuthError.visibility = View.GONE
         binding.btnChangeMobile.visibility = View.VISIBLE
+        binding.layoutOtpRow.visibility = View.VISIBLE
+        binding.layoutForgotPasswordRow.visibility = View.GONE
 
-        binding.tvStepStatusBanner.text =
-            "🎁 New Mobile Number! Enter your Name, Email ID & Password to start your $trialDays-Day Free Trial:"
-        binding.tvStepStatusBanner.setTextColor(Color.parseColor("#FBBF24"))
+        binding.tvStepStatusBanner.text = if (otpSent) {
+            "💬 6-Digit OTP sent to your WhatsApp (+91 $mobile)!\nEnter OTP, Name, Email & Password for your $trialDays-Day Free Trial:"
+        } else {
+            "🎁 New Mobile Number! Tap 'Resend OTP' to receive your WhatsApp code & start your $trialDays-Day Free Trial:"
+        }
+        binding.tvStepStatusBanner.setTextColor(Color.parseColor("#34D399"))
 
         binding.etMobile.setText(mobile)
         binding.etMobile.isEnabled = false
@@ -114,11 +142,73 @@ class AuthActivity : AppCompatActivity() {
 
         binding.tilPassword.hint = "Create Password (min 6 chars)"
         binding.tilPassword.visibility = View.VISIBLE
-        binding.etName.requestFocus()
+        binding.etOtp.requestFocus()
 
-        binding.btnSubmitAuth.text = "🎁 START $trialDays-DAY FREE TRIAL"
+        binding.btnSubmitAuth.text = "🎁 VERIFY OTP & START $trialDays-DAY FREE TRIAL"
         binding.btnSubmitAuth.backgroundTintList =
             android.content.res.ColorStateList.valueOf(Color.parseColor("#10B981"))
+    }
+
+    private fun triggerForgotPasswordOtpFlow() {
+        val mobile = verifiedMobileNumber.ifBlank { binding.etMobile.text.toString().trim() }
+        if (mobile.isEmpty()) {
+            showError("Please enter your mobile number first.")
+            return
+        }
+
+        binding.btnForgotPassword.isEnabled = false
+        binding.btnForgotPassword.text = "⏳ Sending WhatsApp OTP..."
+        binding.tvAuthError.visibility = View.GONE
+
+        CoroutineScope(Dispatchers.Main).launch {
+            val (ok, msg) = SubscriptionManager.sendWhatsAppOtp(this@AuthActivity, mobile, "reset_password")
+            binding.btnForgotPassword.isEnabled = true
+
+            if (ok) {
+                currentStep = AuthStep.STEP_2_FORGOT_PASSWORD_OTP
+                binding.layoutOtpRow.visibility = View.VISIBLE
+                binding.tilName.visibility = View.GONE
+                binding.tilIdentifier.visibility = View.GONE
+                binding.tilPassword.visibility = View.VISIBLE
+                binding.tilPassword.hint = "Enter New Password (min 6 chars)"
+                binding.etPassword.setText("")
+                binding.etOtp.setText("")
+                binding.etOtp.requestFocus()
+
+                binding.tvStepStatusBanner.text =
+                    "💬 6-Digit Reset OTP sent to WhatsApp (+91 $mobile)!\nEnter the OTP and your new password below:"
+                binding.tvStepStatusBanner.setTextColor(Color.parseColor("#FBBF24"))
+
+                binding.btnForgotPassword.text = "← Back to Password Login"
+                binding.btnSubmitAuth.text = "🔑 VERIFY OTP & RESET PASSWORD"
+                binding.btnSubmitAuth.backgroundTintList =
+                    android.content.res.ColorStateList.valueOf(Color.parseColor("#10B981"))
+                Toast.makeText(this@AuthActivity, msg, Toast.LENGTH_LONG).show()
+            } else {
+                binding.btnForgotPassword.text = "💬 Forgot Password? Reset via WhatsApp OTP"
+                showError(msg)
+            }
+        }
+    }
+
+    private fun requestResendWhatsAppOtp(purpose: String) {
+        val mobile = verifiedMobileNumber.ifBlank { binding.etMobile.text.toString().trim() }
+        if (mobile.isEmpty()) return
+
+        binding.btnResendOtp.isEnabled = false
+        binding.btnResendOtp.text = "Sending..."
+        binding.tvAuthError.visibility = View.GONE
+
+        CoroutineScope(Dispatchers.Main).launch {
+            val (ok, msg) = SubscriptionManager.sendWhatsAppOtp(this@AuthActivity, mobile, purpose)
+            binding.btnResendOtp.isEnabled = true
+            binding.btnResendOtp.text = "Resend OTP"
+            if (ok) {
+                Toast.makeText(this@AuthActivity, "✅ $msg", Toast.LENGTH_LONG).show()
+            } else {
+                showError(msg)
+            }
+        }
     }
 
     private fun handlePrimaryButtonClick() {
@@ -129,7 +219,7 @@ class AuthActivity : AppCompatActivity() {
                 val rawMobile = binding.etMobile.text.toString().trim()
                 val digitsOnly = rawMobile.replace(Regex("[^0-9]"), "")
                 if (digitsOnly.length < 10) {
-                    showError("Please enter a valid 10-digit mobile number.")
+                    showError("Please enter a valid 10-digit WhatsApp mobile number.")
                     return
                 }
 
@@ -149,7 +239,14 @@ class AuthActivity : AppCompatActivity() {
                     if (result.exists) {
                         showStep2ExistingUser(cleanMobile, result.userName)
                     } else {
-                        showStep2NewUser(cleanMobile, result.trialDays)
+                        if (result.otpSent) {
+                            Toast.makeText(
+                                this@AuthActivity,
+                                "💬 6-digit OTP sent to your WhatsApp (+91 $cleanMobile)!",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                        showStep2NewUser(cleanMobile, result.trialDays, result.otpSent)
                     }
                 }
             }
@@ -158,7 +255,7 @@ class AuthActivity : AppCompatActivity() {
                 val mobile = verifiedMobileNumber.ifBlank { binding.etMobile.text.toString().trim() }
                 val password = binding.etPassword.text.toString()
                 if (password.isEmpty()) {
-                    showError("Please enter your password.")
+                    showError("Please enter your password (or tap Forgot Password below).")
                     return
                 }
 
@@ -179,10 +276,16 @@ class AuthActivity : AppCompatActivity() {
 
             AuthStep.STEP_2_NEW_USER_REGISTER -> {
                 val mobile = verifiedMobileNumber.ifBlank { binding.etMobile.text.toString().trim() }
+                val otp = binding.etOtp.text.toString().trim()
                 val name = binding.etName.text.toString().trim()
                 val email = binding.etIdentifier.text.toString().trim()
                 val password = binding.etPassword.text.toString()
 
+                if (otp.length < 4) {
+                    showError("Please enter the 6-digit OTP sent to your WhatsApp.")
+                    binding.etOtp.requestFocus()
+                    return
+                }
                 if (name.isEmpty()) {
                     showError("Please enter your Full Name.")
                     binding.etName.requestFocus()
@@ -200,17 +303,54 @@ class AuthActivity : AppCompatActivity() {
                 }
 
                 binding.btnSubmitAuth.isEnabled = false
-                binding.btnSubmitAuth.text = "ACTIVATING 3-DAY FREE TRIAL..."
+                binding.btnSubmitAuth.text = "VERIFYING WHATSAPP OTP..."
                 CoroutineScope(Dispatchers.Main).launch {
                     val (ok, msg) = SubscriptionManager.register(
                         this@AuthActivity,
                         name,
                         email,
                         mobile,
-                        password
+                        password,
+                        otp
                     )
                     binding.btnSubmitAuth.isEnabled = true
-                    binding.btnSubmitAuth.text = "🎁 START 3-DAY FREE TRIAL"
+                    binding.btnSubmitAuth.text = "🎁 VERIFY OTP & START 3-DAY FREE TRIAL"
+                    if (ok) {
+                        Toast.makeText(this@AuthActivity, msg, Toast.LENGTH_LONG).show()
+                        navigateToMain()
+                    } else {
+                        showError(msg)
+                    }
+                }
+            }
+
+            AuthStep.STEP_2_FORGOT_PASSWORD_OTP -> {
+                val mobile = verifiedMobileNumber.ifBlank { binding.etMobile.text.toString().trim() }
+                val otp = binding.etOtp.text.toString().trim()
+                val newPassword = binding.etPassword.text.toString()
+
+                if (otp.length < 4) {
+                    showError("Please enter the 6-digit OTP sent to your WhatsApp.")
+                    binding.etOtp.requestFocus()
+                    return
+                }
+                if (newPassword.length < 6) {
+                    showError("Please enter a new password with at least 6 characters.")
+                    binding.etPassword.requestFocus()
+                    return
+                }
+
+                binding.btnSubmitAuth.isEnabled = false
+                binding.btnSubmitAuth.text = "VERIFYING OTP & RESETTING PASSWORD..."
+                CoroutineScope(Dispatchers.Main).launch {
+                    val (ok, msg) = SubscriptionManager.resetPasswordWithOtp(
+                        this@AuthActivity,
+                        mobile,
+                        otp,
+                        newPassword
+                    )
+                    binding.btnSubmitAuth.isEnabled = true
+                    binding.btnSubmitAuth.text = "🔑 VERIFY OTP & RESET PASSWORD"
                     if (ok) {
                         Toast.makeText(this@AuthActivity, msg, Toast.LENGTH_LONG).show()
                         navigateToMain()
