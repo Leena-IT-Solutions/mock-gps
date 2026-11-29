@@ -17,7 +17,15 @@ import kotlinx.coroutines.launch
 class AuthActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityAuthBinding
-    private var isRegisterMode = false
+
+    private enum class AuthStep {
+        STEP_1_ENTER_MOBILE,
+        STEP_2_EXISTING_USER_LOGIN,
+        STEP_2_NEW_USER_REGISTER
+    }
+
+    private var currentStep = AuthStep.STEP_1_ENTER_MOBILE
+    private var verifiedMobileNumber = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,23 +38,188 @@ class AuthActivity : AppCompatActivity() {
         binding = ActivityAuthBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        binding.btnTabLogin.setOnClickListener {
-            switchAuthTab(false)
-        }
-
-        binding.btnTabRegister.setOnClickListener {
-            switchAuthTab(true)
-        }
-
         binding.btnServerConfig.setOnClickListener {
             showServerUrlDialog()
         }
 
+        binding.btnChangeMobile.setOnClickListener {
+            resetToStep1()
+        }
+
         binding.btnSubmitAuth.setOnClickListener {
-            submitAuth()
+            handlePrimaryButtonClick()
         }
 
         checkForAppUpdateOnAuth()
+    }
+
+    private fun resetToStep1() {
+        currentStep = AuthStep.STEP_1_ENTER_MOBILE
+        binding.tvAuthError.visibility = View.GONE
+        binding.btnChangeMobile.visibility = View.GONE
+
+        binding.tvStepStatusBanner.text = "📱 Step 1: Enter your Mobile Number"
+        binding.tvStepStatusBanner.setTextColor(Color.parseColor("#38BDF8"))
+
+        binding.etMobile.isEnabled = true
+        binding.tilName.visibility = View.GONE
+        binding.tilIdentifier.visibility = View.GONE
+        binding.tilPassword.visibility = View.GONE
+        binding.etPassword.setText("")
+
+        binding.btnSubmitAuth.text = "CONTINUE →"
+        binding.btnSubmitAuth.backgroundTintList =
+            android.content.res.ColorStateList.valueOf(Color.parseColor("#4F46E5"))
+        binding.etMobile.requestFocus()
+    }
+
+    private fun showStep2ExistingUser(mobile: String, userName: String) {
+        currentStep = AuthStep.STEP_2_EXISTING_USER_LOGIN
+        verifiedMobileNumber = mobile
+        binding.tvAuthError.visibility = View.GONE
+        binding.btnChangeMobile.visibility = View.VISIBLE
+
+        val greetingName = userName.takeIf { it.isNotBlank() } ?: mobile
+        binding.tvStepStatusBanner.text = "👋 Welcome back, $greetingName!\nEnter your password to login:"
+        binding.tvStepStatusBanner.setTextColor(Color.parseColor("#34D399"))
+
+        binding.etMobile.setText(mobile)
+        binding.etMobile.isEnabled = false
+        binding.tilName.visibility = View.GONE
+        binding.tilIdentifier.visibility = View.GONE
+
+        binding.tilPassword.hint = "Enter Your Password"
+        binding.tilPassword.visibility = View.VISIBLE
+        binding.etPassword.requestFocus()
+
+        binding.btnSubmitAuth.text = "LOGIN TO MOCK GPS"
+        binding.btnSubmitAuth.backgroundTintList =
+            android.content.res.ColorStateList.valueOf(Color.parseColor("#4F46E5"))
+    }
+
+    private fun showStep2NewUser(mobile: String, trialDays: Int) {
+        currentStep = AuthStep.STEP_2_NEW_USER_REGISTER
+        verifiedMobileNumber = mobile
+        binding.tvAuthError.visibility = View.GONE
+        binding.btnChangeMobile.visibility = View.VISIBLE
+
+        binding.tvStepStatusBanner.text =
+            "🎁 New Mobile Number! Enter your Name, Email ID & Password to start your $trialDays-Day Free Trial:"
+        binding.tvStepStatusBanner.setTextColor(Color.parseColor("#FBBF24"))
+
+        binding.etMobile.setText(mobile)
+        binding.etMobile.isEnabled = false
+        binding.tilName.visibility = View.VISIBLE
+        binding.tilIdentifier.visibility = View.VISIBLE
+
+        binding.tilPassword.hint = "Create Password (min 6 chars)"
+        binding.tilPassword.visibility = View.VISIBLE
+        binding.etName.requestFocus()
+
+        binding.btnSubmitAuth.text = "🎁 START $trialDays-DAY FREE TRIAL"
+        binding.btnSubmitAuth.backgroundTintList =
+            android.content.res.ColorStateList.valueOf(Color.parseColor("#10B981"))
+    }
+
+    private fun handlePrimaryButtonClick() {
+        binding.tvAuthError.visibility = View.GONE
+
+        when (currentStep) {
+            AuthStep.STEP_1_ENTER_MOBILE -> {
+                val rawMobile = binding.etMobile.text.toString().trim()
+                val digitsOnly = rawMobile.replace(Regex("[^0-9]"), "")
+                if (digitsOnly.length < 10) {
+                    showError("Please enter a valid 10-digit mobile number.")
+                    return
+                }
+
+                binding.btnSubmitAuth.isEnabled = false
+                binding.btnSubmitAuth.text = "CHECKING MOBILE NUMBER..."
+                CoroutineScope(Dispatchers.Main).launch {
+                    val result = SubscriptionManager.checkMobileAccount(this@AuthActivity, rawMobile)
+                    binding.btnSubmitAuth.isEnabled = true
+
+                    if (!result.ok) {
+                        binding.btnSubmitAuth.text = "CONTINUE →"
+                        showError(result.message)
+                        return@launch
+                    }
+
+                    val cleanMobile = result.normalizedMobile.ifBlank { rawMobile }
+                    if (result.exists) {
+                        showStep2ExistingUser(cleanMobile, result.userName)
+                    } else {
+                        showStep2NewUser(cleanMobile, result.trialDays)
+                    }
+                }
+            }
+
+            AuthStep.STEP_2_EXISTING_USER_LOGIN -> {
+                val mobile = verifiedMobileNumber.ifBlank { binding.etMobile.text.toString().trim() }
+                val password = binding.etPassword.text.toString()
+                if (password.isEmpty()) {
+                    showError("Please enter your password.")
+                    return
+                }
+
+                binding.btnSubmitAuth.isEnabled = false
+                binding.btnSubmitAuth.text = "LOGGING IN..."
+                CoroutineScope(Dispatchers.Main).launch {
+                    val (ok, msg) = SubscriptionManager.login(this@AuthActivity, mobile, password)
+                    binding.btnSubmitAuth.isEnabled = true
+                    binding.btnSubmitAuth.text = "LOGIN TO MOCK GPS"
+                    if (ok) {
+                        Toast.makeText(this@AuthActivity, msg, Toast.LENGTH_SHORT).show()
+                        navigateToMain()
+                    } else {
+                        showError(msg)
+                    }
+                }
+            }
+
+            AuthStep.STEP_2_NEW_USER_REGISTER -> {
+                val mobile = verifiedMobileNumber.ifBlank { binding.etMobile.text.toString().trim() }
+                val name = binding.etName.text.toString().trim()
+                val email = binding.etIdentifier.text.toString().trim()
+                val password = binding.etPassword.text.toString()
+
+                if (name.isEmpty()) {
+                    showError("Please enter your Full Name.")
+                    binding.etName.requestFocus()
+                    return
+                }
+                if (email.isEmpty() || !email.contains("@")) {
+                    showError("Please enter a valid Email ID.")
+                    binding.etIdentifier.requestFocus()
+                    return
+                }
+                if (password.length < 6) {
+                    showError("Please create a password with at least 6 characters.")
+                    binding.etPassword.requestFocus()
+                    return
+                }
+
+                binding.btnSubmitAuth.isEnabled = false
+                binding.btnSubmitAuth.text = "ACTIVATING 3-DAY FREE TRIAL..."
+                CoroutineScope(Dispatchers.Main).launch {
+                    val (ok, msg) = SubscriptionManager.register(
+                        this@AuthActivity,
+                        name,
+                        email,
+                        mobile,
+                        password
+                    )
+                    binding.btnSubmitAuth.isEnabled = true
+                    binding.btnSubmitAuth.text = "🎁 START 3-DAY FREE TRIAL"
+                    if (ok) {
+                        Toast.makeText(this@AuthActivity, msg, Toast.LENGTH_LONG).show()
+                        navigateToMain()
+                    } else {
+                        showError(msg)
+                    }
+                }
+            }
+        }
     }
 
     private fun checkForAppUpdateOnAuth() {
@@ -73,82 +246,6 @@ class AuthActivity : AppCompatActivity() {
         }
     }
 
-    private fun switchAuthTab(register: Boolean) {
-        isRegisterMode = register
-        binding.tvAuthError.visibility = View.GONE
-
-        if (register) {
-            binding.btnTabRegister.setBackgroundColor(Color.parseColor("#4F46E5"))
-            binding.btnTabRegister.setTextColor(Color.WHITE)
-            binding.btnTabLogin.setBackgroundColor(Color.TRANSPARENT)
-            binding.btnTabLogin.setTextColor(Color.parseColor("#94A3B8"))
-
-            binding.tilName.visibility = View.VISIBLE
-            binding.tilMobile.visibility = View.VISIBLE
-            binding.tilIdentifier.hint = "Email Address"
-            binding.btnSubmitAuth.text = "START 3-DAY FREE TRIAL"
-        } else {
-            binding.btnTabLogin.setBackgroundColor(Color.parseColor("#4F46E5"))
-            binding.btnTabLogin.setTextColor(Color.WHITE)
-            binding.btnTabRegister.setBackgroundColor(Color.TRANSPARENT)
-            binding.btnTabRegister.setTextColor(Color.parseColor("#94A3B8"))
-
-            binding.tilName.visibility = View.GONE
-            binding.tilMobile.visibility = View.GONE
-            binding.tilIdentifier.hint = "Email or Mobile Number"
-            binding.btnSubmitAuth.text = "LOGIN TO MOCK GPS"
-        }
-    }
-
-    private fun submitAuth() {
-        binding.tvAuthError.visibility = View.GONE
-
-        val identifier = binding.etIdentifier.text.toString().trim()
-        val password = binding.etPassword.text.toString()
-
-        if (isRegisterMode) {
-            val name = binding.etName.text.toString().trim()
-            val mobile = binding.etMobile.text.toString().trim()
-            if (name.isEmpty() || identifier.isEmpty() || mobile.isEmpty() || password.length < 6) {
-                showError("Please enter Name, Email, Mobile Number, and a Password (min 6 chars).")
-                return
-            }
-
-            binding.btnSubmitAuth.isEnabled = false
-            binding.btnSubmitAuth.text = "ACTIVATING 3-DAY TRIAL..."
-            CoroutineScope(Dispatchers.Main).launch {
-                val (ok, msg) = SubscriptionManager.register(this@AuthActivity, name, identifier, mobile, password)
-                binding.btnSubmitAuth.isEnabled = true
-                binding.btnSubmitAuth.text = "START 3-DAY FREE TRIAL"
-                if (ok) {
-                    Toast.makeText(this@AuthActivity, msg, Toast.LENGTH_LONG).show()
-                    navigateToMain()
-                } else {
-                    showError(msg)
-                }
-            }
-        } else {
-            if (identifier.isEmpty() || password.isEmpty()) {
-                showError("Please enter your Email/Mobile and Password.")
-                return
-            }
-
-            binding.btnSubmitAuth.isEnabled = false
-            binding.btnSubmitAuth.text = "VERIFYING ACCOUNT..."
-            CoroutineScope(Dispatchers.Main).launch {
-                val (ok, msg) = SubscriptionManager.login(this@AuthActivity, identifier, password)
-                binding.btnSubmitAuth.isEnabled = true
-                binding.btnSubmitAuth.text = "LOGIN TO MOCK GPS"
-                if (ok) {
-                    Toast.makeText(this@AuthActivity, msg, Toast.LENGTH_SHORT).show()
-                    navigateToMain()
-                } else {
-                    showError(msg)
-                }
-            }
-        }
-    }
-
     private fun showError(msg: String) {
         binding.tvAuthError.text = msg
         binding.tvAuthError.visibility = View.VISIBLE
@@ -162,7 +259,7 @@ class AuthActivity : AppCompatActivity() {
         }
         val etUrl = EditText(this).apply {
             setText(SubscriptionManager.getApiBaseUrl(this@AuthActivity))
-            hint = "http://192.168.1.2:8000"
+            hint = "https://mgps.infoleena.com"
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#64748B"))
         }

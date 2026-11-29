@@ -50,6 +50,15 @@ data class AppVersionInfo(
     val isUpdateAvailable: Boolean
 )
 
+data class MobileLookupResult(
+    val ok: Boolean,
+    val exists: Boolean,
+    val userName: String = "",
+    val normalizedMobile: String = "",
+    val trialDays: Int = 3,
+    val message: String = ""
+)
+
 object SubscriptionManager {
 
     private const val PREFS_NAME = "mock_gps_subscription_prefs"
@@ -147,6 +156,46 @@ object SubscriptionManager {
         val model = Build.MODEL ?: "Phone"
         return if (model.startsWith(manufacturer, ignoreCase = true)) model else "$manufacturer $model"
     }
+
+    suspend fun checkMobileAccount(context: Context, mobileOrIdentifier: String): MobileLookupResult =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject().apply {
+                put("mobile", mobileOrIdentifier.trim())
+            }
+            val (code, body) = executeJsonRequest(context, "/api/check-mobile", "POST", payload, authenticated = false)
+            if (body == null) {
+                return@withContext MobileLookupResult(
+                    ok = false,
+                    exists = false,
+                    message = "Cannot reach server at ${getApiBaseUrl(context)}. Check your internet connection."
+                )
+            }
+            return@withContext try {
+                val root = JSONObject(body)
+                if (code in 200..299 && root.optBoolean("status", false)) {
+                    MobileLookupResult(
+                        ok = true,
+                        exists = root.optBoolean("exists", false),
+                        userName = root.optString("user_name", ""),
+                        normalizedMobile = root.optString("mobile", mobileOrIdentifier.trim()),
+                        trialDays = root.optInt("trial_days", 3),
+                        message = root.optString("message", "")
+                    )
+                } else {
+                    MobileLookupResult(
+                        ok = false,
+                        exists = false,
+                        message = root.optString("message", "Could not verify mobile number (HTTP $code)")
+                    )
+                }
+            } catch (e: Exception) {
+                MobileLookupResult(
+                    ok = false,
+                    exists = false,
+                    message = "Server response error: ${e.message}"
+                )
+            }
+        }
 
     suspend fun login(context: Context, identifier: String, password: String): Pair<Boolean, String> =
         withContext(Dispatchers.IO) {
