@@ -701,6 +701,14 @@ class MainActivity : AppCompatActivity(), PaymentResultWithDataListener {
             requestBatteryOptimizationExemption()
         }
 
+        binding.btnWatchYoutubeTutorial.setOnClickListener {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://youtu.be/u_ALY_ffpVM")))
+            } catch (e: Exception) {
+                Toast.makeText(this, "Tutorial URL: https://youtu.be/u_ALY_ffpVM", Toast.LENGTH_LONG).show()
+            }
+        }
+
         binding.btnSubscribePro.setOnClickListener {
             startRazorpaySubscriptionFlow()
         }

@@ -1168,6 +1168,55 @@
                 android:orientation="vertical"
                 android:paddingVertical="6dp">
 
+                <!-- 0. Official YouTube Setup & Feature Tutorial Video Card -->
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardYoutubeTutorial"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    app:cardBackgroundColor="#2A0F1A"
+                    app:cardCornerRadius="14dp"
+                    app:strokeColor="#E11D48"
+                    app:strokeWidth="1.2dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="14dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="🎬 Watch Video Guide: How to Setup &amp; Use App"
+                            android:textColor="#FDA4AF"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:text="Step-by-step YouTube video tutorial showing how to enable Mock Location, use Fixed Pin, simulate Route Driving, and cycle 44 World Cities."
+                            android:textColor="#FECDD3"
+                            android:textSize="11sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnWatchYoutubeTutorial"
+                            android:layout_width="match_parent"
+                            android:layout_height="42dp"
+                            android:layout_marginTop="10dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="▶ Watch Setup &amp; Feature Tutorial on YouTube"
+                            android:textColor="@color/white"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="#E11D48"
+                            app:cornerRadius="10dp" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
                 <!-- 1. Developer Options Quick ON/OFF Control Card -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/cardDevOptionsControl"

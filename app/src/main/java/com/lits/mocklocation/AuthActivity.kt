@@ -65,6 +65,14 @@ class AuthActivity : AppCompatActivity() {
             handlePrimaryButtonClick()
         }
 
+        binding.btnAuthWatchTutorial.setOnClickListener {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://youtu.be/u_ALY_ffpVM")))
+            } catch (e: Exception) {
+                Toast.makeText(this, "Tutorial URL: https://youtu.be/u_ALY_ffpVM", Toast.LENGTH_LONG).show()
+            }
+        }
+
         checkForAppUpdateOnAuth()
     }
 
